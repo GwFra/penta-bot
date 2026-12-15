@@ -1,0 +1,14 @@
+{
+  // Compiles src/ only into dist/ (npm run build). tsconfig.json is the
+  // type-check config for everything, including tests and scripts.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "rewriteRelativeImportExtensions": true,
+    "types": ["node"]
+  },
+  "include": ["src"]
+}

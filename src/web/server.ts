@@ -1,0 +1,130 @@
+import express from "express";
+import { successPage, errorPage } from "./pages.ts";
+import type {
+  DiscordConnection,
+  DiscordIdentity,
+} from "../features/accounts/accountLink.ts";
+import type { User } from "../infra/db/schema.ts";
+
+export interface OAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}
+
+export interface WebServerOptions {
+  port: string | number;
+  oauth: OAuthConfig;
+  // Links the Discord user's League connection to a tracked user; resolves
+  // null when they have no League account connected.
+  linkAccount: (
+    user: DiscordIdentity,
+    connections: DiscordConnection[],
+  ) => Promise<User | null>;
+}
+
+interface DiscordTokenResponse {
+  access_token: string;
+  token_type: string;
+}
+
+interface DiscordUser {
+  id: string;
+  username: string;
+  discriminator: string;
+  global_name?: string | null;
+  avatar?: string | null;
+}
+
+function createAuthRouter({
+  oauth: { clientId, clientSecret, redirectUri },
+  linkAccount,
+}: Omit<WebServerOptions, "port">) {
+  const router = express.Router();
+
+  // Step 1: send the user here to start the OAuth2 flow
+  router.get("/auth/discord", (req, res) => {
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: "identify connections",
+    });
+    res.redirect(`https://discord.com/api/oauth2/authorize?${params}`);
+  });
+
+  // Step 2: Discord redirects back here with a one-time code
+  router.get("/auth/discord/callback", async (req, res) => {
+    const code = req.query.code;
+    if (!code || typeof code !== "string") {
+      return void res.status(400).send(errorPage("Missing authorization code"));
+    }
+
+    try {
+      const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: redirectUri,
+        }),
+      });
+
+      if (!tokenRes.ok) {
+        throw new Error(`Token exchange failed: ${tokenRes.status}`);
+      }
+
+      const { access_token, token_type } =
+        (await tokenRes.json()) as DiscordTokenResponse;
+
+      // Use the access token to fetch the user's identity - not too sure what we want from this
+      const userRes = await fetch("https://discord.com/api/users/@me", {
+        headers: {
+          Authorization: `${token_type} ${access_token}`,
+        },
+      });
+      const user = (await userRes.json()) as DiscordUser;
+
+      // The connections scope lets us read the user's linked accounts - this
+      // is the only context where Discord exposes them (bot tokens can't).
+      const connectionsRes = await fetch(
+        "https://discord.com/api/users/@me/connections",
+        {
+          headers: {
+            Authorization: `${token_type} ${access_token}`,
+          },
+        },
+      );
+      const connections = (await connectionsRes.json()) as DiscordConnection[];
+
+      const linkedUser = await linkAccount(user, connections);
+      if (!linkedUser) {
+        return void res.send(
+          errorPage(
+            "No League of Legends connection found on your Discord account. Add one under Settings → Connections and try again.",
+          ),
+        );
+      }
+
+      res.send(successPage(user));
+    } catch (err) {
+      console.error(err);
+      res.status(500).send(errorPage("Authentication failed"));
+    }
+  });
+
+  return router;
+}
+
+export function startWebServer({ port, ...options }: WebServerOptions): void {
+  const app = express();
+  app.use(createAuthRouter(options));
+  // Relative to the working directory - run the bot from the repo root.
+  app.use("/assets", express.static("src/web/assets"));
+  app.listen(port, () => console.log(`Auth server listening on port ${port}`));
+}

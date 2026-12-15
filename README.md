@@ -1,149 +1,201 @@
 # Penta Bot
 
 A Discord bot (built on discord.js) that watches members' League of Legends
-(ARAM) presence, tracks who's playing together, and looks up match stats via
-the Riot API. Match/stat data is persisted to a Postgres (Neon) database via
-Drizzle ORM, and live game membership is tracked in Redis.
+(ARAM) presence, tracks who's playing together, and analyses finished games
+via the Riot API for pentakills, **stolen** pentakills and Poro King snowball
+stats. Data is persisted to Postgres (Neon) via Drizzle ORM; live party
+membership is kept in Redis.
 
 ## Project structure
 
-The project is TypeScript throughout (Node's native ESM, no framework). Source
-lives as `.ts`; `npm run build` compiles it to `dist/` for running.
+TypeScript throughout, running as native ESM. All app code lives in `src/`;
+`npm run build` compiles it to `dist/`.
 
 ```
-├── auth
-│   └── server.ts        -> Express server implementing the Discord OAuth2 flow (WIP)
-├── commands             -> chat commands, auto-loaded from this folder
-│   ├── ping.ts           -> liveness check
-│   ├── history.ts        -> a user's recent ARAM KDA
-│   └── penta.ts          -> penta/quad-kill summary for a live/finished game (WIP)
-├── services
-│   ├── userStore.ts      -> CRUD for the `users` table (Postgres)
-│   ├── stats.ts          -> reads/writes match stats & stolen pentas (Postgres)
-│   └── gameQueue.ts      -> tracks which tracked players are in which live game (Redis)
-├── utils
-│   ├── api.ts             -> Riot API URL builders + fetchJSON helper
-│   ├── retry.ts            -> exponential-backoff retry wrapper
-│   ├── update.ts           -> match/timeline analysis (multikills, stolen pentas) (WIP)
-│   └── env.ts              -> requireEnv() - fail-fast required env var lookup
-├── types
-│   ├── command.ts         -> shared `Command` interface for command modules
-│   └── riot.ts             -> minimal typings for the Riot API responses in use
-├── db
-│   ├── index.ts           -> Drizzle/Neon client
-│   └── schema.ts           -> table definitions (users, matchStats, stolenPentas)
-├── scripts
-│   └── migrate.ts         -> runs schema.sql against the configured database
-├── drizzle.config.ts      -> drizzle-kit config (used by `npm run db:push`)
-├── index.ts               -> app entrypoint: Discord client, command loader, presence watcher
-├── tsconfig.json
-├── .env.sample
-└── package.json
+src/
+├── index.ts                    -> startup only: load config, create clients, wire everything, log in
+├── config.ts                   -> the only place env vars are read (loadConfig, requireEnv)
+├── bot/                        -> everything Discord-specific
+│   ├── client.ts               -> discord.js Client + gateway intents
+│   ├── types.ts                -> Command and BotContext (the deps every handler gets)
+│   ├── commands/
+│   │   ├── index.ts            -> command registry - add new commands here
+│   │   ├── ping.ts             -> !ping
+│   │   ├── history.ts          -> !history
+│   │   └── leaderboard.ts      -> !leaderboard
+│   └── events/
+│       ├── index.ts            -> registers all handlers on the client
+│       ├── ready.ts            -> logs the bot's tag once connected
+│       ├── messageCreate.ts    -> dispatches !-prefixed messages to commands
+│       └── presenceUpdate.ts   -> detects ARAM start/end, hands off to features/games
+├── features/                   -> the bot's actual behaviour, grouped by feature
+│   ├── games/
+│   │   ├── tracking.ts         -> handleGameStart / handleGameEnd
+│   │   └── partyStore.ts       -> Redis party hashes (who's in which lobby)
+│   ├── pentas/
+│   │   ├── analysis.ts         -> pure: (match, timeline, tracked) -> penta/steal/snowball stats
+│   │   └── statsRepo.ts        -> match_stats / stolen_pentas reads and writes
+│   └── accounts/
+│       ├── accountLink.ts      -> Discord connection -> Riot PUUID -> users row
+│       └── userRepo.ts         -> users table reads and writes
+├── riot/
+│   ├── client.ts               -> typed Riot API client (account, match-v5, spectator-v5)
+│   └── types.ts                -> the parts of Riot's responses the bot reads
+├── infra/
+│   ├── db/
+│   │   ├── index.ts            -> createDb() - Drizzle over Neon
+│   │   └── schema.ts           -> users, match_stats, stolen_pentas
+│   └── redis.ts                -> createRedis()
+├── web/                        -> Express server for the Discord OAuth2 account-link flow
+│   ├── server.ts
+│   ├── pages.ts                -> success / error HTML pages
+│   └── assets/
+└── lib/                        -> small, app-agnostic helpers
+    ├── http.ts                 -> fetchJSON + HttpError
+    ├── retry.ts                -> withRetry (exponential backoff, honours Retry-After)
+    └── table.ts                -> renders aligned text tables for Discord
+
+test/
+├── setup.ts                    -> silences logs, restores fetch/timers after each test
+├── helpers.ts                  -> fake Riot routing, tracking deps, presence builders
+├── unit/                       -> analysis, Riot client, party store
+├── integration/                -> handleGameStart/End end to end; Riot-format timeline fixtures
+└── fixtures/                   -> synthetic scenarios + Riot-format timelines (see Testing)
+
+scripts/                        -> one-off dev scripts (Riot/Redis examples, migrate)
+drizzle.config.ts               -> drizzle-kit config for `npm run db:push`
+tsconfig.json                   -> type-checks everything (src, test, scripts)
+tsconfig.build.json             -> compiles src/ only into dist/
+vitest.config.ts                -> test runner config (setup file, coverage)
 ```
+
+### How the layers depend on each other
+
+```
+index.ts ──▶ bot/ ──▶ features/ ──▶ riot/, infra/, lib/
+   │                                    ▲
+   └──── creates every client ──────────┘ and passes them down
+```
+
+- **`index.ts` is the only place connections are created.** It builds the
+  Riot client, Drizzle DB, Redis client and repos once, bundles them into a
+  `BotContext`, and passes that to event handlers and commands. Nothing opens
+  a connection just because it was imported, so tests can pass in fakes
+  without mocking modules.
+- **`config.ts` is the only place environment variables are read** (scripts
+  aside), and `loadConfig()` runs first so a missing variable fails at
+  startup.
+- **`features/` doesn't know about the Discord client.** It may take a
+  discord.js `Presence` as input, but sending messages, registering handlers
+  and intents all live in `bot/`.
+- **Analysis is pure.** `features/pentas/analysis.ts` takes data in and
+  returns results; fetching and saving happen in the caller.
+- **`lib/` imports nothing from the app.**
+
+### Where new code goes
+
+| Adding...                                 | Put it in                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| A chat command                            | `src/bot/commands/<name>.ts` (default-export a `Command`), then list it in `src/bot/commands/index.ts` |
+| A Discord event handler                   | `src/bot/events/<event>.ts`, registered from `src/bot/events/index.ts`                                 |
+| A Riot endpoint                           | a method on `createRiotClient` in `src/riot/client.ts` (+ types in `types.ts`)                         |
+| A table                                   | `src/infra/db/schema.ts`, then `npm run db:push`                                                       |
+| Queries for a feature                     | a `*Repo.ts` in that feature's folder, created from `db` in `index.ts`                                 |
+| A shared dependency for handlers/commands | `BotContext` in `src/bot/types.ts`, built in `src/index.ts`                                            |
+| An environment variable                   | `Config` / `loadConfig()` in `src/config.ts` and `.env.sample`                                         |
 
 ## How it works
 
-### Startup (`index.ts`)
+### Startup (`src/index.ts`)
 
-- Loads every file in `commands/` and registers it by its `name` export.
-- Logs into Discord and starts a small Express auth server (`auth/server.ts`)
-  on `PORT` (default `3000`).
-- Listens for two kinds of events:
-  - `messageCreate` — dispatches `!`-prefixed messages to the matching command.
-  - `presenceUpdate` — watches for members' League of Legends presence
-    transitioning between `In Lobby` and `In Game` for an ARAM activity.
+1. `loadConfig()` reads and validates the environment.
+2. Creates the Riot client, database, Redis client, repos and party store,
+   and bundles them into a `BotContext`.
+3. Creates the Discord client and registers the `ready`, `messageCreate` and
+   `presenceUpdate` handlers.
+4. Starts the OAuth web server on `PORT` (default `3000`) and logs in.
 
-### Automatic game tracking
+### Automatic game tracking (`src/features/games/tracking.ts`)
 
-The bot doesn't require players to run a command to be tracked — it reacts to
-Discord Rich Presence:
+Players don't run a command to be tracked; the bot reacts to Discord Rich
+Presence. `bot/events/presenceUpdate.ts` treats a presence as "in ARAM" when
+it has a `League of Legends` activity whose `details` is `ARAM`.
 
-1. **Game start** (`In Lobby` → `In Game`): looks the player up in the
-   database by Discord ID (`getUserByDiscordId`). If they have a stored
-   `puuid`, it calls the Riot Spectator API (with retry/backoff via
-   `withRetry`) to get the live `gameId`, converts it to a match-v5 id
-   (`toMatchId`, e.g. `EUW1_1234567890`), then records the player as "in that
-   match" in Redis (`addPlayerToGame`) via `services/gameQueue.ts`. This also
-   returns which other tracked players are already in the same match.
-2. **Game end** (`In Game` → `In Lobby`): removes the player from the Redis
-   match tracker (`removePlayerFromGame`), which returns the matchId plus any
-   other tracked players who were in it. It then looks up all tracked
-   participants (the player + those others) and calls
-   `obtainResultsForMatch(matchId, trackedUsers)` (`utils/update.ts`), which
-   polls the Riot match-v5 API with backoff (it briefly 404s right after a
-   game ends, before Riot finishes processing it) until the finished match is
-   available, then computes and saves each tracked player's stats. Results
-   are currently logged to the console rather than posted back to Discord.
+1. **Entering ARAM - `handleGameStart`:** looks the member up by Discord ID.
+   If they've linked a League account (have a `puuid`), they're added to
+   their Discord party's Redis hash (`partyStore.addPlayer`) as
+   `discordId -> puuid` along with an `updatedAt` timestamp. If the presence
+   has no party id, the placeholder `MOCK_PARTY_ID` is used.
+2. **Leaving ARAM - `handleGameEnd`:** reads the party hash, then uses the
+   first player's PUUID to:
+   - poll spectator-v5 (`riot.isInGame`) via `withRetry`, which backs off on
+     errors and honours `Retry-After` on 429s;
+   - fetch their latest ARAM match id from match-v5;
+   - fetch that match's timeline and data, and run `analyseMatch` for every
+     PUUID in the party.
 
-Untracked players (no `puuid` on file) or members whose presence hasn't been
-observed since the bot logged in (no `GuildMembers` intent is used) are
-silently skipped.
+   The results are returned but not yet saved or posted to Discord (see
+   [Known gaps](#known-gaps--in-progress)).
+
+### Penta analysis (`src/features/pentas/analysis.ts`)
+
+`analyseMatch(match, timeline, trackedPuuids)` returns, for each tracked
+player in the match:
+
+- `pentaKills`, `largestMultiKill` and `poroExplosions` from match-v5.
+- `snowballsHit`, and `snowballsMissed` = snowball casts (summoner spell 32,
+  either slot) minus hits, floored at 0.
+- `stolenPentas`, only checked when `largestMultiKill >= 4`: the timeline is
+  scanned for the player's 4-kill streaks (kills at most 10s apart,
+  `MULTI_KILL_WINDOW_MS`), and any tracked player's kill within 30s after the
+  streak ends (`PENTA_KILL_WINDOW_MS`) is recorded as a steal. Steals by
+  untracked players are dropped, because `stolen_pentas` rows reference
+  `users.id`.
 
 ### Commands
 
-All commands use the `!` prefix (e.g. `!ping`).
+All commands use the `!` prefix.
 
-| Command    | Usage               | Description                                                                                                                                                                                                                                                                                                                               |
-| ---------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `!ping`    | `!ping`             | Replies "Pong!" — basic liveness check.                                                                                                                                                                                                                                                                                                   |
-| `!history` | `!history [riotId]` | Looks up a Riot account (defaults to the caller's linked `lolName`), fetches their last 10 ARAM (queue 450) match IDs, pulls each match, and replies with combined kills/deaths/assists across those games.                                                                                                                               |
-| `!penta`   | `!penta`            | Server-only. Finds guild members currently showing an "In Game" League of Legends presence, filters to ones that are tracked users, and (if 2+ are found) runs `obtainResults` to summarize penta/multikill data for the game. Still uses the older, hardcoded `obtainResults` path (see below) rather than the automatic per-match flow. |
+| Command        | Usage                | Description                                                                                                                       |
+| -------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `!ping`        | `!ping`              | Replies "Pong!".                                                                                                                  |
+| `!history`     | `!history [@member]` | Fetches the last 10 ARAM matches for you (or the mentioned member, if they've linked an account) and replies with combined K/D/A. |
+| `!leaderboard` | `!leaderboard`       | Renders a pentas / stolen / lost / snowballs-missed table. Currently uses hard-coded sample data.                                 |
 
-### Match/kill analysis (`utils/update.ts`)
+### Account linking - Discord OAuth2 (`src/web/server.ts`)
 
-Both entry points share the same kill-analysis logic, computed from a
-match's data and timeline:
+- `GET /auth/discord` redirects to Discord's consent screen with the
+  `identify connections` scopes.
+- `GET /auth/discord/callback` exchanges the code for a token, reads the
+  user's identity and connections, and calls `linkLeagueAccount`. That finds
+  the `leagueoflegends` connection, resolves it to a PUUID via Riot's
+  account API, and upserts the `users` row. It then shows a success or error
+  page.
 
-- Reads the participant's `pentaKills`, `largestMultiKill`, snowball
-  (Poro-King) cast/hit counts, and poro explosions from match `challenges`.
-- If the player got a quad-kill or better (`largestMultiKill >= 4`), scans the
-  match timeline for **stolen pentas**: any kill by a teammate landing within
-  30 seconds (`PENTA_KILL_WINDOW_MS`) after the end of that player's 4-kill
-  streak (kills within a 10s window, `MULTI_KILL_WINDOW_MS`, count as one
-  streak) is considered a "stolen" potential penta.
-- Saves the computed stats via `services/stats.ts`.
-
-There are two entry points into this logic:
-
-- **`obtainResultsForMatch(matchId, trackedUsers)`** — the automatic path
-  used by the presence-based game-end flow in `index.ts` (see above). Given a
-  known matchId and the tracked users who were in it, it polls match-v5 with
-  retry until the match is ready, matches each tracked user to their
-  participant by `puuid`, and saves per-user stats. Stolen-penta records are
-  only saved when the teammate who stole the kill is also a tracked user
-  (`stolen_pentas` rows reference `users.id`, not Riot's in-match
-  `participantId`).
-- **`obtainResults(discordUser)`** — the older function still used by
-  `!penta`. It currently has hardcoded/placeholder values (a fixed
-  `discordId`/`discordName`, and it indexes a fixed match rather than the
-  game just played) and hasn't been updated to use a real matchId — it's
-  mid-refactor and due to be replaced or reworked to use
-  `obtainResultsForMatch` instead.
+Static assets are served from `src/web/assets` relative to the working
+directory, so run the bot from the repo root.
 
 ### Data storage
 
-**Postgres (Neon), via Drizzle ORM** — persistent data:
+**Postgres (Neon), via Drizzle ORM** (`src/infra/db/schema.ts`):
 
-- `users` — Discord ID/name, linked LoL summoner name, and `puuid`.
-- `match_stats` — per-user, per-match penta kills and snowball hit/miss
-  counts (unique per `userId` + `matchId`).
-- `stolen_pentas` — records of a penta being "stolen" from one tracked user
-  by another, with the in-game timestamp.
+- `users` - Discord ID/name, linked League name and `puuid`.
+- `match_stats` - per-user, per-match penta kills and snowball hits/misses
+  (unique per `user_id` + `match_id`).
+- `stolen_pentas` - a penta stolen from one tracked user by another, with
+  the in-game timestamp.
 
-**Redis, via ioredis** — ephemeral live-game state:
+**Redis, via ioredis** (`src/features/games/partyStore.ts`): one hash per
+Discord party id, `{ [discordId]: puuid, ..., updatedAt }`, used to know
+who was in a game once it ends.
 
-- A single hash (`active_players`) mapping `discordId -> matchId` for players
-  currently in a tracked live game, used to determine which tracked players
-  are in the same match and to look up that match once the game finishes.
+### Riot API (`src/riot/client.ts`)
 
-### Discord OAuth2 (`auth/server.ts`)
-
-An Express server exposing `/auth/discord` (redirects to Discord's OAuth2
-consent screen requesting `identify connections` scope) and
-`/auth/discord/callback` (exchanges the returned code for an access token and
-fetches the user's connections, intended to find their linked League of
-Legends account). This flow is unfinished — the callback doesn't yet persist
-the linked account back into the `users` table.
+The API key is sent as the `X-Riot-Token` header, never in the URL.
+Account and match-v5 calls go to `RIOT_BASE_API` (regional routing, e.g.
+`https://europe.api.riotgames.com`). Spectator-v5 is platform-routed and
+defaults to EUW (`https://euw1.api.riotgames.com`). Riot ID lookups default
+to the `EUW` tagline.
 
 ## Setup
 
@@ -153,13 +205,20 @@ npm install
 
 Copy `.env.sample` to `.env` and fill in:
 
-| Variable                                     | Purpose                                                                     |
-| -------------------------------------------- | --------------------------------------------------------------------------- |
-| `APP_ID`, `DISCORD_TOKEN`, `PUBLIC_KEY`      | Discord bot credentials                                                     |
-| `CLIENT_ID`, `CLIENT_SECRET`, `REDIRECT_URI` | Discord OAuth2 app credentials                                              |
-| `RIOT_API_KEY`, `RIOT_BASE_API`              | Riot API access (regional routing, e.g. `https://europe.api.riotgames.com`) |
-| `DATABASE_URL`                               | Neon/Postgres connection string                                             |
-| `REDIS_URL`                                  | Redis connection string                                                     |
+| Variable                                     | Required | Purpose                                                        |
+| -------------------------------------------- | -------- | -------------------------------------------------------------- |
+| `DISCORD_TOKEN`                              | yes      | Bot token                                                      |
+| `CLIENT_ID`, `CLIENT_SECRET`, `REDIRECT_URI` | yes      | Discord OAuth2 app credentials (account linking)               |
+| `RIOT_API_KEY`                               | yes      | Riot API key (development keys expire every 24h)               |
+| `RIOT_BASE_API`                              | yes      | Regional routing host, e.g. `https://europe.api.riotgames.com` |
+| `DATABASE_URL`                               | yes      | Neon/Postgres connection string                                |
+| `REDIS_URL`                                  | no       | Redis connection string; defaults to `localhost:6379`          |
+| `PORT`                                       | no       | OAuth web server port; defaults to `3000`                      |
+| `APP_ID`, `PUBLIC_KEY`                       | no       | In `.env.sample` but not currently used                        |
+| `DEV_PUUID`                                  | no       | Only for `npm run riot:example`                                |
+
+The bot needs the **Presence**, **Server Members** and **Message Content**
+privileged intents enabled in the Discord developer portal.
 
 Push the schema to your database:
 
@@ -167,41 +226,130 @@ Push the schema to your database:
 npm run db:push
 ```
 
-### Run the app
-
-Build once, then run the compiled output (`dist/`):
+### Run
 
 ```bash
-npm run build
-npm run start
+npm run dev        # runs src/ directly with tsx, restarting on changes
 ```
 
-or, for development (runs the `.ts` sources directly via [tsx](https://github.com/privatenumber/tsx), restarting on file changes — no build step needed):
+or build and run the compiled output:
 
 ```bash
-npm run dev
+npm run build      # tsc -p tsconfig.build.json -> dist/
+npm run start      # node dist/index.js
 ```
 
-Type-check without emitting (useful in CI or before committing):
+### Other scripts
+
+| Script                  | What it does                                         |
+| ----------------------- | ---------------------------------------------------- |
+| `npm run typecheck`     | Type-checks src, tests and scripts without emitting  |
+| `npm run lint`          | ESLint                                               |
+| `npm run format`        | Prettier (`format:check` to verify only)             |
+| `npm run riot:example`  | Fetches `DEV_PUUID`'s latest ARAM match and timeline |
+| `npm run redis:example` | Writes and reads an example party hash               |
+
+## Testing
 
 ```bash
-npm run typecheck
+npm test               # Vitest
+npm run test:coverage  # + coverage table in the terminal and coverage/coverage-summary.json
 ```
+
+Vitest runs the TypeScript as native ESM, the same way `tsx` runs the bot;
+no database, Redis or Discord connection is needed. Tests pass fakes for dependencies (`trackingDeps()` in
+`test/helpers.ts`). Riot calls go through the real `createRiotClient`, with
+`fetch` stubbed to return fixture data by URL (`fakeRiot()`).
+
+### Fixtures (`test/fixtures/`)
+
+- **`scenarios.ts`** - small synthetic matches built with `riot.ts`, one per
+  rule: snowball maths, the 10s streak and 30s steal-window boundaries, two
+  quads in one game, untracked stealers, and so on.
+- **`example.ts`** - a real Riot timeline (match `EUW1_7228304229`).
+- **`pentaAchieved.ts`** / **`pentaStolen.ts`** - shorter Riot-format
+  timelines: a clean penta, and a quad whose 5th kill is taken by a teammate.
+- **`timelineMatch.ts`** - builds match data from a timeline, using Riot's
+  own `CHAMPION_SPECIAL_KILL` events for multikills, and turns these
+  fixtures into scenarios (`exampleScenarios.ts`, `pentaScenarios.ts`).
+
+### Known-bug tests
+
+A scenario with `knownBug` set (or an `it.fails` test) describes the
+**correct** behaviour that the code doesn't produce yet. Vitest reports it as
+an "expected fail" while it still fails. When you fix the bug it will start
+failing; remove the `knownBug` / `it.fails` marker and it becomes a normal test.
+
+## CI and releases
+
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request: `npm ci`,
+  type-check, build and tests with coverage, on the Node version in `.nvmrc`.
+- **Releases** are managed by
+  [Release Please](https://github.com/googleapis/release-please)
+  (`.github/workflows/release-please.yml`, configured in
+  `release-please-config.json`). Each push to `main` opens or updates a
+  release PR that bumps `package.json` and writes `CHANGELOG.md`. Merging it
+  tags the version (no `v` prefix, e.g. `1.1.0-rc.0`) and creates a draft
+  GitHub release for you to review and publish.
+
+### Release candidates
+
+Releases are cut as **release candidates** first. Each release PR produces
+the next `-rc.N` of the upcoming version, published as a GitHub pre-release.
+A final version is only made when you promote it.
+
+Release Please reads [Conventional Commits](https://www.conventionalcommits.org/)
+on `main` (with squash merges, that's the PR title):
+
+| Commit / PR title                            | From `1.0.0` | From `1.1.0-rc.0`          |
+| -------------------------------------------- | ------------ | -------------------------- |
+| `fix:`, `perf:` or `refactor:`               | `1.0.1-rc.0` | `1.1.0-rc.1`               |
+| `feat:`                                      | `1.1.0-rc.0` | `1.1.0-rc.1`               |
+| `feat!:` or a `BREAKING CHANGE:` footer      | `2.0.0-rc.0` | `2.0.0-rc.0`               |
+| `release:` with a `Release-As: X.Y.Z` footer | `X.Y.Z`      | `X.Y.Z`, the final release |
+| `docs:`, `test:`, `chore:`, `ci:` ...        | no release   | no release                 |
+
+A bigger change during an RC moves the cycle up a level, e.g. a `feat:`
+during `1.0.1-rc.N` gives `1.1.0-rc.N`, and a `feat!:` during `1.1.0-rc.N`
+gives `2.0.0-rc.N`. Release Please keeps the current RC number rather than
+restarting at `rc.0`, so `1.1.0-rc.2` + `feat!:` is `2.0.0-rc.2`.
+
+**Promoting an RC** to a final release: push a `release:` commit whose
+`Release-As` footer is the RC's version without the suffix, then merge the
+release PR it opens.
+
+```bash
+# .release-please-manifest.json says 1.1.0-rc.2
+git commit --allow-empty -m "release: 1.1.0" -m "Release-As: 1.1.0"
+```
+
+The commit has to be a `release:` (or another type that shows in the
+changelog). Release Please skips commits whose type is hidden, so
+`chore: ... Release-As: 1.1.0` would do nothing. After a final release, the
+next `fix:` or `feat:` starts a new RC cycle.
+
+Each RC's changelog entry only lists the commits since the previous RC, so a
+final version's entry is short. The RC entries before it hold the details.
 
 ## Known gaps / in progress
 
-- `!penta` still calls the older, hardcoded `obtainResults` rather than the
-  automatic `obtainResultsForMatch` path — it needs reworking to use a real
-  matchId (or to be replaced by the automatic flow's console output).
-- Match results from the automatic post-game flow are only logged to the
-  console, not posted back to a Discord channel.
-- The Discord OAuth2 callback doesn't persist the linked Riot account back
-  into the `users` table, so it doesn't actually complete the "link my LoL
-  account" flow yet.
-- Command lookup for `!history`/`!penta` assumes the caller already has a
-  `users` row linking their Discord account to a `lolName`/`puuid` — there's
-  no command yet to self-register or link an account (this is what the OAuth2
-  flow is meant to eventually cover).
-- Bot presence-tracking requires the `GuildPresences` intent and only sees
-  members whose presence has been observed since the bot logged in — no
-  `GuildMembers` intent is requested.
+- **Results aren't saved or posted.** `handleGameEnd` computes stats, but
+  `saveMatchStats` is commented out and nothing replies in Discord.
+- **Stolen-penta detection over-reports** (pinned by known-bug tests): the
+  quad player's own 5th kill counts as stealing from themselves; enemy
+  players' kills count as steals; every kill in the window is recorded
+  rather than just the first; and a party member missing from the match
+  throws.
+- **Game-end polling:** `withRetry` only retries on errors, so a game that's
+  still live doesn't wait. The `startTime` filter is also dropped because
+  `updatedAt` is stored as an ISO string. An empty party hash sends
+  `"undefined"` to Riot.
+- Players without a Discord party id all share `MOCK_PARTY_ID`.
+- `!history` sums the K/D/A of `participants[0]` in each match rather than
+  the requested player's participant.
+- `!leaderboard` shows hard-coded sample data; there's no leaderboard query
+  yet.
+- Commands use the `!` prefix, which needs the privileged Message Content
+  intent; slash commands would remove that need.
+- `scripts/migrate.ts` expects a `schema.sql` that isn't in the repo; use
+  `npm run db:push`.

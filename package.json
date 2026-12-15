@@ -1,17 +1,17 @@
 {
   "name": "penta-bot",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Discord bot using discord.js",
   "main": "dist/index.js",
   "type": "module",
   "engines": {
-    "node": ">=18.x"
+    "node": ">=26.x"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
-    "dev": "tsx watch index.ts",
+    "dev": "tsx watch src/index.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -19,7 +19,11 @@
     "format:check": "prettier --check .",
     "db:push": "drizzle-kit push",
     "redis:example": "tsx scripts/redis-example.ts",
-    "riot:example": "tsx scripts/riot-example.ts"
+    "riot:example": "tsx scripts/riot-example.ts",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "commit": "cz",
+    "prepare": "husky"
   },
   "license": "MIT",
   "dependencies": {
@@ -31,15 +35,33 @@
     "ioredis": "^5.11.1"
   },
   "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@commitlint/cz-commitlint": "^21.3.0",
     "@eslint/js": "^10.0.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.1.1",
-    "drizzle-kit": "^0.31.10",
+    "@vitest/coverage-v8": "^5.1.2",
+    "commitizen": "^4.3.2",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^10.7.0",
     "eslint-config-prettier": "^10.1.8",
+    "husky": "^9.1.7",
+    "inquirer": "^12.11.1",
     "prettier": "^3.9.5",
     "tsx": "^4.23.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.64.0"
+    "typescript-eslint": "^8.64.0",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true,
+    "esbuild@0.15.18": true,
+    "es5-ext@0.10.64": true
+  },
+  "config": {
+    "commitizen": {
+      "path": "@commitlint/cz-commitlint"
+    }
   }
 }
