@@ -1,26 +1,45 @@
 {
-  "name": "discord-getting-started",
+  "name": "penta-bot",
   "private": true,
   "version": "1.0.0",
-  "description": "Discord example app",
-  "main": "app.js",
+  "description": "Discord bot using discord.js",
+  "main": "dist/index.js",
   "type": "module",
   "engines": {
     "node": ">=18.x"
   },
   "scripts": {
-    "start": "node app.js",
-    "register": "node commands.js",
-    "dev": "nodemon app.js"
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx watch index.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:push": "drizzle-kit push",
+    "redis:example": "tsx scripts/redis-example.ts",
+    "riot:example": "tsx scripts/riot-example.ts"
   },
-  "author": "Shay DeWael",
   "license": "MIT",
   "dependencies": {
-    "discord-interactions": "^4.0.0",
+    "@neondatabase/serverless": "^1.1.0",
+    "discord.js": "^14.0.0",
     "dotenv": "^16.0.3",
-    "express": "^4.18.2"
+    "drizzle-orm": "^0.45.2",
+    "express": "^5.2.1",
+    "ioredis": "^5.11.1"
   },
   "devDependencies": {
-    "nodemon": "^3.0.0"
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.1.1",
+    "drizzle-kit": "^0.31.10",
+    "eslint": "^10.7.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.9.5",
+    "tsx": "^4.23.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.64.0"
   }
 }
