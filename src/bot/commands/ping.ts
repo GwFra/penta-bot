@@ -1,4 +1,4 @@
-import type { Command } from "../types/command.ts";
+import type { Command } from "../types.ts";
 
 const ping: Command = {
   name: "ping",

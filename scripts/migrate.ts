@@ -1,7 +1,6 @@
-import "dotenv/config";
 import { readFileSync } from "fs";
 import { neon } from "@neondatabase/serverless";
-import { requireEnv } from "../utils/env.ts";
+import { requireEnv } from "../src/config.ts";
 
 const sql = neon(requireEnv("DATABASE_URL"));
 const schema = readFileSync("./schema.sql", "utf8");

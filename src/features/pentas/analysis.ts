@@ -1,10 +1,9 @@
-import { fetchJSON, MATCH_API } from "./api.ts";
 import type {
   RiotMatch,
   RiotMatchTimeline,
   RiotTimelineEvent,
   RiotParticipant,
-} from "../types/riot.ts";
+} from "../../riot/types.ts";
 
 // Process should be as follows
 // 1. Detects a game has finished with x number of users in discord (2 or more)
@@ -23,7 +22,7 @@ interface StolenPentaEvent {
   timestamp: number;
 }
 
-interface MatchResultSummary {
+export interface MatchResultSummary {
   discordId?: string;
   pentaKills: number;
   largestMultiKill: number;
@@ -33,17 +32,15 @@ interface MatchResultSummary {
   stolenPentas: StolenPentaEvent[];
 }
 
-// Given the matchId of a game that has just finished (derived from the
-// gameId captured at game-start, see toMatchId in api.js) and the tracked
-// users who were in it, waits for Riot to finish processing the match, then
-// computes and saves penta/snowball/stolen-penta stats for each of them.
-export async function obtainResultsForMatch(
-  matchId: string,
-  trackedUsers: string[],
+// Pure analysis of a finished match: given its match-v5 data and timeline
+// and the PUUIDs of the tracked users who were in it, computes
+// penta/snowball/stolen-penta stats for each of them. Fetching (and saving)
+// is the caller's job - see features/games/tracking.ts.
+export function analyseMatch(
+  matchData: RiotMatch,
   matchTimeline: RiotMatchTimeline,
-): Promise<MatchResultSummary[]> {
-  const matchData = await fetchJSON<RiotMatch>(MATCH_API(matchId));
-
+  trackedUsers: string[],
+): MatchResultSummary[] {
   const playerGameData = trackedUsers.map((puuid) => {
     return matchData.info.participants.find((stats) => stats.puuid === puuid);
   }) as RiotParticipant[];

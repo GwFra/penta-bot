@@ -1,20 +1,18 @@
-import "dotenv/config";
-import {
-  fetchJSON,
-  MATCHES_API,
-  MATCH_API,
-  MATCH_TIMELINE,
-} from "../utils/api.ts";
-import type { RiotMatch, RiotMatchTimeline } from "../types/riot.ts";
+import { requireEnv } from "../src/config.ts";
+import { createRiotClient } from "../src/riot/client.ts";
 
-const puuid = process.env.DEV_PUUID!;
-const matchIds = await fetchJSON<string[]>(MATCHES_API(puuid, 1));
+const riot = createRiotClient({
+  apiKey: requireEnv("RIOT_API_KEY"),
+  regionalBaseUrl: requireEnv("RIOT_BASE_API"),
+});
+const puuid = requireEnv("DEV_PUUID");
+const matchIds = await riot.getMatchIds(puuid, 1);
 console.log("matches result:", matchIds);
 
 // Obtains the latest match
 const [matchId] = matchIds;
-const matchData = await fetchJSON<RiotMatch>(MATCH_API(matchId));
-const timeline = await fetchJSON<RiotMatchTimeline>(MATCH_TIMELINE(matchId));
+const matchData = await riot.getMatch(matchId);
+const timeline = await riot.getTimeline(matchId);
 console.log(matchData.info.participants[0].participantId);
 console.log(matchData.info.participants[2].participantId);
 console.log(matchData.info.participants[4].participantId);

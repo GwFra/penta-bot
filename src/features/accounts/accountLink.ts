@@ -1,7 +1,6 @@
-import { fetchJSON, PUUID_API } from "../utils/api.ts";
-import { upsertUser } from "./userStore.ts";
-import type { RiotAccount } from "../types/riot.ts";
-import type { User } from "../db/schema.ts";
+import type { RiotClient } from "../../riot/client.ts";
+import type { UserRepo } from "./userRepo.ts";
+import type { User } from "../../infra/db/schema.ts";
 
 // https://discord.com/developers/docs/resources/user#connection-object
 export interface DiscordConnection {
@@ -16,6 +15,11 @@ export interface DiscordIdentity {
   username: string;
 }
 
+export interface AccountLinkDeps {
+  riot: Pick<RiotClient, "getAccountByRiotId">;
+  users: Pick<UserRepo, "upsertUser">;
+}
+
 const LEAGUE_CONNECTION_TYPE = "leagueoflegends";
 
 // Looks for a League of Legends connection on the user's Discord account,
@@ -25,13 +29,14 @@ const LEAGUE_CONNECTION_TYPE = "leagueoflegends";
 export async function linkLeagueAccount(
   discordUser: DiscordIdentity,
   connections: DiscordConnection[],
+  { riot, users }: AccountLinkDeps,
 ): Promise<User | null> {
   const league = connections.find((c) => c.type === LEAGUE_CONNECTION_TYPE);
   if (!league) return null;
 
-  const { puuid } = await fetchJSON<RiotAccount>(PUUID_API(league.name));
+  const { puuid } = await riot.getAccountByRiotId(league.name);
 
-  return upsertUser({
+  return users.upsertUser({
     discordId: discordUser.id,
     discordName: discordUser.username,
     lolName: league.name,

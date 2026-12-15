@@ -1,4 +1,7 @@
-import { redis } from "../redis/index.ts";
+import "dotenv/config";
+import { createRedis } from "../src/infra/redis.ts";
+
+const redis = createRedis(process.env.REDIS_URL);
 
 const key = "example_party_id";
 

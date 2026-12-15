@@ -1,16 +1,13 @@
-import { fetchJSON, MATCHES_API, MATCH_API } from "../utils/api.ts";
-import { getUserByDiscordId } from "../services/userStore.ts";
-import type { Command } from "../types/command.ts";
-import type { RiotMatch } from "../types/riot.ts";
+import type { Command } from "../types.ts";
 
 const history: Command = {
   name: "history",
-  async execute(message) {
-    // Account linking (services/accountLink.ts) already resolved and stored
+  async execute(message, _args, { riot, users }) {
+    // Account linking (features/accounts/accountLink.ts) already resolved and stored
     // the puuid for this Discord ID, so we can pull it straight from the DB
-    // instead of hitting Riot's PUUID_API again here.
+    // instead of hitting Riot's account API again here.
     const mentionedUser = message.mentions.users.first();
-    const trackedUser = await getUserByDiscordId(
+    const trackedUser = await users.getUserByDiscordId(
       mentionedUser?.id ?? message.author.id,
     );
 
@@ -27,10 +24,10 @@ const history: Command = {
 
     try {
       const puuid = trackedUser.puuid;
-      const matchesData = await fetchJSON<string[]>(MATCHES_API(puuid));
+      const matchesData = await riot.getMatchIds(puuid);
 
       const combineMatches = matchesData.map((matchId) =>
-        fetchJSON<RiotMatch>(MATCH_API(matchId)),
+        riot.getMatch(matchId),
       );
       // rate limit issue - might need some long awaiting work around
       const matchResults = await Promise.all(combineMatches);

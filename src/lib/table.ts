@@ -8,9 +8,7 @@ export function renderTable(
   );
 
   const line = (cells: (string | number)[]): string =>
-    "│ " +
-    cells.map((c, i) => String(c).padEnd(cols[i])).join(" │ ") +
-    " │";
+    "│ " + cells.map((c, i) => String(c).padEnd(cols[i])).join(" │ ") + " │";
 
   const divider = (l: string, m: string, r: string): string =>
     l + cols.map((w) => "─".repeat(w + 2)).join(m) + r;

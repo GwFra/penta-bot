@@ -1,7 +1,7 @@
 // Eventual DB call to get all the stats
-// import { getLeaderboard } from "../services/leaderboard.ts";
-import { renderTable } from "../utils/table.ts";
-import type { Command } from "../types/command.ts";
+// import { getLeaderboard } from "../../features/pentas/leaderboard.ts";
+import { renderTable } from "../../lib/table.ts";
+import type { Command } from "../types.ts";
 
 const leaderboard: Command = {
   name: "leaderboard",
