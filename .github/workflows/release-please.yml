@@ -1,0 +1,24 @@
+name: Release Please
+
+# On every push to main, opens or updates a release PR that bumps the
+# version in package.json and writes CHANGELOG.md from Conventional Commits.
+# Releases are release candidates (X.Y.Z-rc.N) until promoted with a
+# `release:` commit carrying a `Release-As: X.Y.Z` footer - see README.
+# Merging the PR tags the version (no "v" prefix) and drafts a GitHub release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write # for the "autorelease: pending" labels
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
