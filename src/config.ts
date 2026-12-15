@@ -1,6 +1,9 @@
 // The one place environment variables are read. index.ts calls loadConfig()
 // at startup so a missing variable fails fast, before anything connects.
 import "dotenv/config";
+import type { LoggingConfig } from "./lib/logger.ts";
+
+const DEFAULT_LOG_FILE = "logs/penta-bot.log";
 
 export function requireEnv(name: string): string {
   const value = process.env[name];
@@ -26,6 +29,7 @@ export interface Config {
   // Optional - ioredis falls back to localhost:6379 when unset.
   redisUrl?: string;
   port: string | number;
+  logging: LoggingConfig;
 }
 
 export function loadConfig(): Config {
@@ -43,5 +47,17 @@ export function loadConfig(): Config {
     databaseUrl: requireEnv("DATABASE_URL"),
     redisUrl: process.env.REDIS_URL,
     port: process.env.PORT || 3000,
+    logging: {
+      level: process.env.LOG_LEVEL || "info",
+      // Set LOG_FILE to an empty value to turn the file off.
+      file: (process.env.LOG_FILE ?? DEFAULT_LOG_FILE) || undefined,
+      // Optional - only sent to Seq when SEQ_URL is set.
+      seq: process.env.SEQ_URL
+        ? {
+            serverUrl: process.env.SEQ_URL,
+            apiKey: process.env.SEQ_API_KEY || undefined,
+          }
+        : undefined,
+    },
   };
 }

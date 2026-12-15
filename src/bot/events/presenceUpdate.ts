@@ -10,13 +10,18 @@ export function registerPresenceUpdate(client: Client, ctx: BotContext): void {
   client.on("presenceUpdate", async (oldPresence, newPresence) => {
     if (!newPresence?.user) return;
 
-    newPresence.activities.forEach((activity) =>
-      console.log(JSON.stringify(activity)),
-    );
-
     // These flags work for getting us from a lobby & into a game to leaving the game
     const wasInAram = isInAram(oldPresence);
     const nowInAram = isInAram(newPresence);
+
+    // Fires for every status change of every member, so debug level only.
+    ctx.logger.debug("Presence update for {username}", {
+      discordId: newPresence.userId,
+      username: newPresence.user.username,
+      wasInAram,
+      nowInAram,
+      activities: newPresence.activities,
+    });
 
     /**
      * Redefine the presence to be:

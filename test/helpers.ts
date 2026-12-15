@@ -1,4 +1,5 @@
 import type { Presence } from "discord.js";
+import winston from "winston";
 import { createRiotClient } from "../src/riot/client.ts";
 import type { GameTrackingDeps } from "../src/features/games/tracking.ts";
 import type { PartyHash } from "../src/features/games/partyStore.ts";
@@ -7,11 +8,15 @@ import type { Scenario } from "./fixtures/scenarios.ts";
 export const TEST_API_KEY = "test-key";
 export const TEST_REGIONAL_URL = "https://europe.api.riotgames.com";
 
+// Discards everything; spy on its methods to assert on what was logged.
+export const silentLogger = () => winston.createLogger({ silent: true });
+
 // A real Riot client pointed at fetch - pair with stubFetch / fakeRiot.
 export const testRiot = () =>
   createRiotClient({
     apiKey: TEST_API_KEY,
     regionalBaseUrl: TEST_REGIONAL_URL,
+    logger: silentLogger(),
   });
 
 // Dependencies for features/games/tracking.ts: an in-memory party store
@@ -32,12 +37,14 @@ export function trackingDeps(
         >)
       : null,
   );
+  const logger = silentLogger();
   const deps: GameTrackingDeps = {
     parties: { getParty, addPlayer },
     users: { getUserByDiscordId },
     riot: testRiot(),
+    logger,
   };
-  return { deps, getParty, addPlayer, getUserByDiscordId };
+  return { deps, getParty, addPlayer, getUserByDiscordId, logger };
 }
 
 export const jsonResponse = (

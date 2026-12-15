@@ -52,11 +52,12 @@ src/
 │   └── assets/
 └── lib/                        -> small, app-agnostic helpers
     ├── http.ts                 -> fetchJSON + HttpError
+    ├── logger.ts               -> createLogger (console, JSON file, Seq) - see Logging
     ├── retry.ts                -> withRetry (exponential backoff, honours Retry-After)
     └── table.ts                -> renders aligned text tables for Discord
 
 test/
-├── setup.ts                    -> silences logs, restores fetch/timers after each test
+├── setup.ts                    -> restores fetch/timers after each test
 ├── helpers.ts                  -> fake Riot routing, tracking deps, presence builders
 ├── unit/                       -> analysis, Riot client, party store
 ├── integration/                -> handleGameStart/End end to end; Riot-format timeline fixtures
@@ -67,6 +68,7 @@ drizzle.config.ts               -> drizzle-kit config for `npm run db:push`
 tsconfig.json                   -> type-checks everything (src, test, scripts)
 tsconfig.build.json             -> compiles src/ only into dist/
 vitest.config.ts                -> test runner config (setup file, coverage)
+docker-compose.yml              -> Seq, the local log viewer (see Logging)
 ```
 
 ### How the layers depend on each other
@@ -108,7 +110,8 @@ index.ts ──▶ bot/ ──▶ features/ ──▶ riot/, infra/, lib/
 
 ### Startup (`src/index.ts`)
 
-1. `loadConfig()` reads and validates the environment.
+1. `loadConfig()` reads and validates the environment, and `createLogger()`
+   sets up logging.
 2. Creates the Riot client, database, Redis client, repos and party store,
    and bundles them into a `BotContext`.
 3. Creates the Discord client and registers the `ready`, `messageCreate` and
@@ -205,17 +208,20 @@ npm install
 
 Copy `.env.sample` to `.env` and fill in:
 
-| Variable                                     | Required | Purpose                                                        |
-| -------------------------------------------- | -------- | -------------------------------------------------------------- |
-| `DISCORD_TOKEN`                              | yes      | Bot token                                                      |
-| `CLIENT_ID`, `CLIENT_SECRET`, `REDIRECT_URI` | yes      | Discord OAuth2 app credentials (account linking)               |
-| `RIOT_API_KEY`                               | yes      | Riot API key (development keys expire every 24h)               |
-| `RIOT_BASE_API`                              | yes      | Regional routing host, e.g. `https://europe.api.riotgames.com` |
-| `DATABASE_URL`                               | yes      | Neon/Postgres connection string                                |
-| `REDIS_URL`                                  | no       | Redis connection string; defaults to `localhost:6379`          |
-| `PORT`                                       | no       | OAuth web server port; defaults to `3000`                      |
-| `APP_ID`, `PUBLIC_KEY`                       | no       | In `.env.sample` but not currently used                        |
-| `DEV_PUUID`                                  | no       | Only for `npm run riot:example`                                |
+| Variable                                     | Required | Purpose                                                                       |
+| -------------------------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `DISCORD_TOKEN`                              | yes      | Bot token                                                                     |
+| `CLIENT_ID`, `CLIENT_SECRET`, `REDIRECT_URI` | yes      | Discord OAuth2 app credentials (account linking)                              |
+| `RIOT_API_KEY`                               | yes      | Riot API key (development keys expire every 24h)                              |
+| `RIOT_BASE_API`                              | yes      | Regional routing host, e.g. `https://europe.api.riotgames.com`                |
+| `DATABASE_URL`                               | yes      | Neon/Postgres connection string                                               |
+| `REDIS_URL`                                  | no       | Redis connection string; defaults to `localhost:6379`                         |
+| `PORT`                                       | no       | OAuth web server port; defaults to `3000`                                     |
+| `LOG_LEVEL`                                  | no       | `error`, `warn`, `info` (default), `debug` ... - see Logging                  |
+| `LOG_FILE`                                   | no       | JSON-lines log file; defaults to `logs/penta-bot.log`, empty turns it off     |
+| `SEQ_URL`, `SEQ_API_KEY`                     | no       | Send logs to Seq, e.g. `http://localhost:5341`; API key only if Seq needs one |
+| `APP_ID`, `PUBLIC_KEY`                       | no       | In `.env.sample` but not currently used                                       |
+| `DEV_PUUID`                                  | no       | Only for `npm run riot:example`                                               |
 
 The bot needs the **Presence**, **Server Members** and **Message Content**
 privileged intents enabled in the Discord developer portal.
@@ -248,6 +254,55 @@ npm run start      # node dist/index.js
 | `npm run format`        | Prettier (`format:check` to verify only)             |
 | `npm run riot:example`  | Fetches `DEV_PUUID`'s latest ARAM match and timeline |
 | `npm run redis:example` | Writes and reads an example party hash               |
+
+## Logging
+
+Logging uses [Winston](https://github.com/winstonjs/winston) through
+`createLogger()` in `src/lib/logger.ts`. `index.ts` creates one logger and
+passes it down in `BotContext`, like the other clients. Each event is a
+message template plus properties:
+
+```ts
+log.info("{username} joined party {partyId}", { username, partyId, puuid });
+```
+
+Keep values in properties rather than building the message string yourself:
+the viewers below group events by template and let you filter on any
+property. Errors go in as `{ err }`; their message, stack and extra fields
+(such as `HttpError`'s `status`) are kept.
+
+Events go to:
+
+- **the console**, with the template filled in;
+- **a JSON-lines file** (`LOG_FILE`, default `logs/penta-bot.log`, rotated
+  at 10 MB, 5 files kept);
+- **[Seq](https://datalust.co/seq)** when `SEQ_URL` is set: a local web UI
+  for searching events and expanding the data each one captured.
+
+### Seeing what happened in a game
+
+```bash
+docker compose up -d seq   # Seq on http://localhost:5341
+# in .env: SEQ_URL=http://localhost:5341 and LOG_LEVEL=debug
+npm run dev
+```
+
+Every tracking event carries the `partyId`, so in Seq a filter like
+`partyId = 'abc'` shows one game's whole story in order: players joining the
+lobby, the game ending, each spectator check and retry, the match id lookup
+(with the `startTime` it used) and the analysis results. Click an event to
+see all of its properties.
+
+| Level   | What's logged                                                                   |
+| ------- | ------------------------------------------------------------------------------- |
+| `error` | Failures the bot recovers from (Redis down, `!history` or account link failing) |
+| `warn`  | Failed Riot requests, spectator retries, no match id found                      |
+| `info`  | Each step of tracking a game, commands run, accounts linked, startup            |
+| `debug` | Every presence update, every Riot request with status and duration              |
+
+Not logged: tokens, the Riot API key (it's sent as a header, never in the
+URL), and full Riot response bodies (timelines run to megabytes). Logs do
+contain Discord IDs, usernames and PUUIDs, so keep them local.
 
 ## Testing
 

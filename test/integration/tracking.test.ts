@@ -298,14 +298,14 @@ describe("handleGameStart", () => {
   it("logs and carries on when Redis is unavailable", async () => {
     tracking = trackingDeps({}, { [ALICE_DISCORD_ID]: PUUID.alice });
     tracking.addPlayer.mockRejectedValue(new Error("ECONNREFUSED"));
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const errorLog = vi.spyOn(tracking.logger, "error");
 
     await expect(
       handleGameStart(enterLobby(ALICE_DISCORD_ID, PARTY_ID), tracking.deps),
     ).resolves.toBeUndefined();
     expect(errorLog).toHaveBeenCalledWith(
-      `Failed to confirm active game for ${ALICE_DISCORD_ID}`,
-      expect.any(Error),
+      "Failed to add {username} to party {partyId}",
+      { err: expect.any(Error) },
     );
   });
 });

@@ -1,4 +1,5 @@
-import { fetchJSON, httpErrorFrom } from "../lib/http.ts";
+import { fetchJSON, HttpError, httpErrorFrom } from "../lib/http.ts";
+import type { Logger } from "../lib/logger.ts";
 import type { RiotAccount, RiotMatch, RiotMatchTimeline } from "./types.ts";
 
 const MATCHES_V5 = "/lol/match/v5/matches";
@@ -14,6 +15,7 @@ export interface RiotClientOptions {
   // Regional routing host for account/match APIs, e.g. https://europe.api.riotgames.com
   regionalBaseUrl: string;
   platformBaseUrl?: string;
+  logger: Logger;
 }
 
 // Typed wrapper over the Riot endpoints the bot uses. The API key is sent
@@ -22,9 +24,32 @@ export function createRiotClient({
   apiKey,
   regionalBaseUrl,
   platformBaseUrl = EUW_PLATFORM_BASE_URL,
+  logger,
 }: RiotClientOptions) {
   const headers = { "X-Riot-Token": apiKey };
-  const get = <T>(url: string) => fetchJSON<T>(url, { headers });
+
+  // Logs every request with its status and duration - not the body, as
+  // timelines run to megabytes.
+  const get = async <T>(url: string): Promise<T> => {
+    const startedAt = Date.now();
+    try {
+      const body = await fetchJSON<T>(url, { headers });
+      logger.debug("Riot GET {url} returned {status} in {durationMs}ms", {
+        url,
+        status: 200,
+        durationMs: Date.now() - startedAt,
+      });
+      return body;
+    } catch (err) {
+      logger.warn("Riot GET {url} failed with {status} in {durationMs}ms", {
+        url,
+        status: err instanceof HttpError ? err.status : undefined,
+        durationMs: Date.now() - startedAt,
+        err,
+      });
+      throw err;
+    }
+  };
 
   return {
     // Defaults to the EUW tagline.
@@ -52,12 +77,14 @@ export function createRiotClient({
     // transient error. Throws HttpError on other failures so withRetry can
     // detect and extend the wait on a 429.
     async isInGame(puuid: string): Promise<boolean> {
-      const res = await fetch(
-        `${platformBaseUrl}/lol/spectator/v5/active-games/by-summoner/${puuid}`,
-        { headers },
-      );
-      console.log("Response from spectator API");
-      console.log(res);
+      const url = `${platformBaseUrl}/lol/spectator/v5/active-games/by-summoner/${puuid}`;
+      const startedAt = Date.now();
+      const res = await fetch(url, { headers });
+      logger.debug("Riot GET {url} returned {status} in {durationMs}ms", {
+        url,
+        status: res.status,
+        durationMs: Date.now() - startedAt,
+      });
       if (res.status === 404) return false;
       if (!res.ok) throw httpErrorFrom(res);
       return true;
