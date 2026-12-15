@@ -3,6 +3,7 @@ import type { RiotClient } from "../riot/client.ts";
 import type { UserRepo } from "../features/accounts/userRepo.ts";
 import type { StatsRepo } from "../features/pentas/statsRepo.ts";
 import type { PartyStore } from "../features/games/partyStore.ts";
+import type { Logger } from "../lib/logger.ts";
 
 // Everything commands and event handlers need, created once in index.ts.
 export interface BotContext {
@@ -10,6 +11,7 @@ export interface BotContext {
   users: UserRepo;
   stats: StatsRepo;
   parties: PartyStore;
+  logger: Logger;
 }
 
 export interface Command {

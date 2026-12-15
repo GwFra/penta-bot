@@ -27,12 +27,14 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@datalust/winston-seq": "^4.0.0",
     "@neondatabase/serverless": "^1.1.0",
     "discord.js": "^14.0.0",
     "dotenv": "^16.0.3",
     "drizzle-orm": "^0.45.2",
     "express": "^5.2.1",
-    "ioredis": "^5.11.1"
+    "ioredis": "^5.11.1",
+    "winston": "^3.19.0"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",

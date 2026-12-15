@@ -5,6 +5,7 @@ import type {
   DiscordIdentity,
 } from "../features/accounts/accountLink.ts";
 import type { User } from "../infra/db/schema.ts";
+import type { Logger } from "../lib/logger.ts";
 
 export interface OAuthConfig {
   clientId: string;
@@ -21,6 +22,7 @@ export interface WebServerOptions {
     user: DiscordIdentity,
     connections: DiscordConnection[],
   ) => Promise<User | null>;
+  logger: Logger;
 }
 
 interface DiscordTokenResponse {
@@ -39,6 +41,7 @@ interface DiscordUser {
 function createAuthRouter({
   oauth: { clientId, clientSecret, redirectUri },
   linkAccount,
+  logger,
 }: Omit<WebServerOptions, "port">) {
   const router = express.Router();
 
@@ -103,7 +106,10 @@ function createAuthRouter({
       const connections = (await connectionsRes.json()) as DiscordConnection[];
 
       const linkedUser = await linkAccount(user, connections);
+      // Only the user's id and name are logged - never the OAuth tokens.
+      const log = logger.child({ discordId: user.id, username: user.username });
       if (!linkedUser) {
+        log.info("{username} has no League of Legends connection to link");
         return void res.send(
           errorPage(
             "No League of Legends connection found on your Discord account. Add one under Settings → Connections and try again.",
@@ -111,9 +117,13 @@ function createAuthRouter({
         );
       }
 
+      log.info("Linked {username} to League account {lolName}", {
+        lolName: linkedUser.lolName,
+        puuid: linkedUser.puuid,
+      });
       res.send(successPage(user));
     } catch (err) {
-      console.error(err);
+      logger.error("Discord account-link callback failed", { err });
       res.status(500).send(errorPage("Authentication failed"));
     }
   });
@@ -126,5 +136,7 @@ export function startWebServer({ port, ...options }: WebServerOptions): void {
   app.use(createAuthRouter(options));
   // Relative to the working directory - run the bot from the repo root.
   app.use("/assets", express.static("src/web/assets"));
-  app.listen(port, () => console.log(`Auth server listening on port ${port}`));
+  app.listen(port, () =>
+    options.logger.info("Auth server listening on port {port}", { port }),
+  );
 }

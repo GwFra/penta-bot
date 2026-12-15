@@ -2,7 +2,7 @@ import type { Command } from "../types.ts";
 
 const history: Command = {
   name: "history",
-  async execute(message, _args, { riot, users }) {
+  async execute(message, _args, { riot, users, logger }) {
     // Account linking (features/accounts/accountLink.ts) already resolved and stored
     // the puuid for this Discord ID, so we can pull it straight from the DB
     // instead of hitting Riot's account API again here.
@@ -51,7 +51,10 @@ const history: Command = {
         `Match Results (ARAM): ${combinedResults.kills}/${combinedResults.deaths}/${combinedResults.assists}`,
       );
     } catch (err) {
-      console.error(err);
+      logger.error("Failed to fetch match history for {discordId}", {
+        discordId: trackedUser.discordId,
+        err,
+      });
       await reply.edit("Error fetching match history. Please try again later.");
     }
   },

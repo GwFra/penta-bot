@@ -22,6 +22,14 @@ export function registerMessageCreate(
       .split(/\s+/);
     const command = byName.get(commandName.toLowerCase());
 
-    if (command) command.execute(message, args, ctx);
+    if (command) {
+      ctx.logger.info("Running !{command} for {username}", {
+        command: command.name,
+        args,
+        discordId: message.author.id,
+        username: message.author.username,
+      });
+      command.execute(message, args, ctx);
+    }
   });
 }

@@ -1,9 +1,12 @@
 import { requireEnv } from "../src/config.ts";
+import { createLogger } from "../src/lib/logger.ts";
 import { createRiotClient } from "../src/riot/client.ts";
 
 const riot = createRiotClient({
   apiKey: requireEnv("RIOT_API_KEY"),
   regionalBaseUrl: requireEnv("RIOT_BASE_API"),
+  // Console only, at debug so each Riot request is shown.
+  logger: createLogger({ level: "debug" }),
 });
 const puuid = requireEnv("DEV_PUUID");
 const matchIds = await riot.getMatchIds(puuid, 1);

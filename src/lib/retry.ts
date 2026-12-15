@@ -6,6 +6,8 @@ const sleep = (ms: number): Promise<void> =>
 interface RetryOptions {
   initialDelayMs?: number;
   maxDurationMs?: number;
+  // Called after a failed attempt, before waiting delayMs to try again.
+  onRetry?: (err: unknown, delayMs: number, attempt: number) => void;
 }
 
 const RATE_LIMIT_STATUS = 429;
@@ -19,12 +21,18 @@ const DEFAULT_RATE_LIMIT_DELAY_MS = 30_000;
 // longer: the normal backoff delay, or the server's Retry-After header.
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  { initialDelayMs = 5000, maxDurationMs = 5 * 60 * 1000 }: RetryOptions = {},
+  {
+    initialDelayMs = 5000,
+    maxDurationMs = 5 * 60 * 1000,
+    onRetry,
+  }: RetryOptions = {},
 ): Promise<T> {
   const start = Date.now();
   let delay = initialDelayMs;
+  let attempt = 0;
 
   while (true) {
+    attempt++;
     try {
       return await fn();
     } catch (err) {
@@ -39,6 +47,7 @@ export async function withRetry<T>(
       const elapsed = Date.now() - start;
       if (elapsed + nextDelay > maxDurationMs) throw err;
 
+      onRetry?.(err, nextDelay, attempt);
       await sleep(nextDelay);
       delay = nextDelay * 2;
     }

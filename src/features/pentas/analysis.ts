@@ -51,8 +51,6 @@ export function analyseMatch(
     participantId,
   }));
 
-  console.log(killerIds);
-
   return playerGameData
     .filter((playerData) => playerData !== undefined)
     .map((playerData) => {

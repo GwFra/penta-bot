@@ -1,7 +1,8 @@
 import type { Client } from "discord.js";
+import type { Logger } from "../../lib/logger.ts";
 
-export function registerReady(client: Client): void {
+export function registerReady(client: Client, logger: Logger): void {
   client.once("clientReady", () => {
-    console.log(`Logged in as ${client.user?.tag}`);
+    logger.info("Logged in as {tag}", { tag: client.user?.tag });
   });
 }
