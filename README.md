@@ -33,9 +33,10 @@ src/
 ├── features/                   -> the bot's actual behaviour, grouped by feature
 │   ├── games/
 │   │   ├── tracking.ts         -> handleGameStart / handleGameEnd
-│   │   └── partyStore.ts       -> Redis party hashes (who's in which lobby)
+│   │   └── partyStore.ts       -> Redis party hashes (who's in which lobby) and match claims
 │   ├── pentas/
 │   │   ├── analysis.ts         -> pure: (match, timeline, tracked) -> penta/steal/snowball stats
+│   │   ├── resultsMessage.ts   -> pure: analysis results -> the Discord results message
 │   │   └── statsRepo.ts        -> match_stats / stolen_pentas reads and writes
 │   └── accounts/
 │       ├── accountLink.ts      -> Discord connection -> Riot PUUID -> users row
@@ -78,7 +79,8 @@ web/                            -> the public website: React + Tailwind + shadcn
     └── index.css               -> Tailwind + theme colours
 
 scripts/                        -> one-off dev scripts (Riot/Redis examples, migrate)
-drizzle.config.ts               -> drizzle-kit config for `npm run db:push`
+drizzle/                        -> generated SQL migrations (`npm run db:generate`) - don't edit by hand
+drizzle.config.ts               -> drizzle-kit config for `db:generate` / `db:push`
 tsconfig.json                   -> type-checks everything (src, test, scripts)
 tsconfig.build.json             -> compiles src/ only into dist/
 vitest.config.ts                -> test runner config (setup file, coverage)
@@ -116,7 +118,7 @@ index.ts ──▶ bot/ ──▶ features/ ──▶ riot/, infra/, lib/
 | A chat command                            | `src/bot/commands/<name>.ts` (default-export a `Command`), then list it in `src/bot/commands/index.ts` |
 | A Discord event handler                   | `src/bot/events/<event>.ts`, registered from `src/bot/events/index.ts`                                 |
 | A Riot endpoint                           | a method on `createRiotClient` in `src/riot/client.ts` (+ types in `types.ts`)                         |
-| A table                                   | `src/infra/db/schema.ts`, then `npm run db:push`                                                       |
+| A table or column                         | `src/infra/db/schema.ts`, then `npm run db:generate` and commit the new file in `drizzle/`             |
 | Queries for a feature                     | a `*Repo.ts` in that feature's folder, created from `db` in `index.ts`                                 |
 | A shared dependency for handlers/commands | `BotContext` in `src/bot/types.ts`, built in `src/index.ts`                                            |
 | An environment variable                   | `Config` / `loadConfig()` in `src/config.ts` and `.env.sample`                                         |
@@ -149,11 +151,16 @@ it has a `League of Legends` activity whose `details` is `ARAM`.
    - poll spectator-v5 (`riot.isInGame`) via `withRetry`, which backs off on
      errors and honours `Retry-After` on 429s;
    - fetch their latest ARAM match id from match-v5;
+   - claim the match in Redis (`partyStore.claimMatch`, a `match:<id>` key
+     set with `NX` and a 24h expiry). Every party member leaving the game,
+     in every server they share with the bot, fires this handler; only the
+     first to claim the match carries on, so it's saved and posted once;
    - fetch that match's timeline and data, and run `analyseMatch` for every
-     PUUID in the party.
-
-   The results are returned but not yet saved or posted to Discord (see
-   [Known gaps](#known-gaps--in-progress)).
+     PUUID in the party;
+   - save each player's stats and stolen pentas (`statsRepo.saveMatchStats`);
+   - post a summary (`formatMatchResults`) in the server's system channel.
+     Players are shown as mentions without pinging anyone. If the server has
+     no system channel, the post is skipped and a warning logged.
 
 ### Penta analysis (`src/features/pentas/analysis.ts`)
 
@@ -217,7 +224,8 @@ working directory, so run the bot from the repo root.
 
 **Redis, via ioredis** (`src/features/games/partyStore.ts`): one hash per
 Discord party id, `{ [discordId]: puuid, ..., updatedAt }`, used to know
-who was in a game once it ends.
+who was in a game once it ends; and a `match:<id>` key per handled match
+(expires after 24h) so each match is only processed once.
 
 ### Riot API (`src/riot/client.ts`)
 
@@ -253,11 +261,17 @@ Copy `.env.sample` to `.env` and fill in:
 The bot needs the **Presence**, **Server Members** and **Message Content**
 privileged intents enabled in the Discord developer portal.
 
-Push the schema to your database:
+Apply the migrations in `drizzle/` to your database:
 
 ```bash
-npm run db:push
+npm run db:migrate
 ```
+
+After changing `src/infra/db/schema.ts`, run `npm run db:generate` to write
+a new migration, review the SQL, commit it, then `npm run db:migrate`.
+`db:push` still exists for throwaway databases, but a database set up with
+it has no migration history: `db:migrate` then fails with "already exists".
+For a dev database, drop the tables and run `db:migrate` instead.
 
 ### Run
 
@@ -469,8 +483,6 @@ final version's entry is short. The RC entries before it hold the details.
 
 ## Known gaps / in progress
 
-- **Results aren't saved or posted.** `handleGameEnd` computes stats, but
-  `saveMatchStats` is commented out and nothing replies in Discord.
 - **Stolen-penta detection over-reports** (pinned by known-bug tests): the
   quad player's own 5th kill counts as stealing from themselves; enemy
   players' kills count as steals; every kill in the window is recorded
@@ -487,5 +499,3 @@ final version's entry is short. The RC entries before it hold the details.
   yet.
 - Commands use the `!` prefix, which needs the privileged Message Content
   intent; slash commands would remove that need.
-- `scripts/migrate.ts` expects a `schema.sql` that isn't in the repo; use
-  `npm run db:push`.
