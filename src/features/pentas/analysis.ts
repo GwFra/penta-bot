@@ -41,75 +41,63 @@ export function analyseMatch(
   matchTimeline: RiotMatchTimeline,
   trackedUsers: string[],
 ): MatchResultSummary[] {
-  const playerGameData = trackedUsers.map((puuid) => {
-    return matchData.info.participants.find((stats) => stats.puuid === puuid);
-  }) as RiotParticipant[];
+  const { participants } = matchData.info;
+  // A party member can be missing from the match (e.g. they dodged or left
+  // before it started) - skip them rather than failing the whole analysis.
+  const trackedPlayers = trackedUsers
+    .map((puuid) => participants.find((p) => p.puuid === puuid))
+    .filter((p): p is RiotParticipant => p !== undefined);
 
-  // const teammateParticipantIds = playerGameData[0]?.teamId || 0;
-  const killerIds = playerGameData.map(({ puuid, participantId }) => ({
-    puuid,
-    participantId,
-  }));
+  return trackedPlayers.map((playerData) => {
+    const {
+      summoner1Id,
+      summoner1Casts,
+      summoner2Id,
+      summoner2Casts,
+      pentaKills,
+      largestMultiKill,
+      challenges: { poroExplosions, snowballsHit },
+    } = playerData;
 
-  return playerGameData
-    .filter((playerData) => playerData !== undefined)
-    .map((playerData) => {
-      const {
-        summoner1Id,
-        summoner1Casts,
-        summoner2Id,
-        summoner2Casts,
-        pentaKills,
-        largestMultiKill,
-        challenges: { poroExplosions, snowballsHit },
-      } = playerData;
+    const snowballCasts =
+      summoner1Id === SNOWBALL_SPELL_ID
+        ? summoner1Casts
+        : summoner2Id === SNOWBALL_SPELL_ID
+          ? summoner2Casts
+          : 0;
 
-      const snowballCasts =
-        summoner1Id === SNOWBALL_SPELL_ID
-          ? summoner1Casts
-          : summoner2Id === SNOWBALL_SPELL_ID
-            ? summoner2Casts
-            : 0;
+    const snowballsMissed = Math.max(0, snowballCasts - snowballsHit);
 
-      const snowballsMissed = Math.max(0, snowballCasts - snowballsHit);
+    // stolen_pentas rows reference users.id, so a steal can only be
+    // recorded when the player who stole it is also a tracked user.
+    const stolenPentas: StolenPentaEvent[] =
+      largestMultiKill >= 4
+        ? findStolenPentas(matchTimeline, playerData, participants).filter(
+            (steal) => trackedPlayers.some((t) => t.puuid === steal.stolenBy),
+          )
+        : [];
 
-      // stolen_pentas rows reference users.id, so a steal can only be
-      // recorded when the player who stole it is also a tracked user.
-      const stolenPentas: StolenPentaEvent[] =
-        largestMultiKill >= 4
-          ? findStolenPentas(matchTimeline, playerData.participantId, killerIds)
-              .filter((steal) =>
-                killerIds.some((k) => k.puuid === steal.stolenBy),
-              )
-              .map((steal) => ({
-                stolenBy: steal.stolenBy,
-                // Need to map this back to the user to obtain some cool shiz
-                stolenFrom: playerData.puuid,
-                timestamp: steal.timestamp,
-              }))
-          : [];
+    // User DB call - wait wait wait
+    //     await saveMatchStats({
+    //   userId: user.id,
+    //   matchId,
+    //   pentaKills,
+    //   snowballsHit,
+    //   snowballsMissed,
+    //   stolenPentas,
+    // });
 
-      // User DB call - wait wait wait
-      //     await saveMatchStats({
-      //   userId: user.id,
-      //   matchId,
-      //   pentaKills,
-      //   snowballsHit,
-      //   snowballsMissed,
-      //   stolenPentas,
-      // });
-
-      const funny = {
-        discordId: playerData.puuid,
-        pentaKills,
-        largestMultiKill,
-        poroExplosions,
-        snowballsHit,
-        snowballsMissed,
-        stolenPentas,
-      };
-      return funny;
-    });
+    const funny = {
+      discordId: playerData.puuid,
+      pentaKills,
+      largestMultiKill,
+      poroExplosions,
+      snowballsHit,
+      snowballsMissed,
+      stolenPentas,
+    };
+    return funny;
+  });
 }
 
 function getKillEvents(timeline: RiotMatchTimeline): RiotTimelineEvent[] {
@@ -180,36 +168,41 @@ function findMultiKillTimestamps(
 }
 
 // Stolen pentas are found by first identifying a target's quad-kill streaks
-// (via findMultiKillTimestamps), then checking whether one of their
-// teammates (not the target) landed a kill within PENTA_KILL_WINDOW_MS of
-// the streak ending - i.e. the teammate likely finished off the penta.
+// (via findMultiKillTimestamps), then looking at the first kill by anyone on
+// the target's team within PENTA_KILL_WINDOW_MS of the streak ending. Enemy
+// kills are ignored. If the target took that kill themselves, nothing was
+// stolen; if a teammate (tracked or not) did, they took the penta.
 function findStolenPentas(
   timeline: RiotMatchTimeline,
-  targetParticipantId: number,
-  teammateParticipantIds: Array<{ puuid: string; participantId: number }>,
+  target: RiotParticipant,
+  participants: RiotParticipant[],
 ): StolenPentaEvent[] {
   const killEvents = getKillEvents(timeline);
-  const quadKills = findMultiKillTimestamps(timeline, targetParticipantId);
+  const quadKills = findMultiKillTimestamps(timeline, target.participantId);
+  const team = participants.filter((p) => p.teamId === target.teamId);
 
-  return quadKills.flatMap(({ endedAt }) =>
-    killEvents
-      .filter(
-        (e) =>
-          e.timestamp > endedAt &&
-          e.timestamp <= endedAt + PENTA_KILL_WINDOW_MS,
-      )
-      .filter((e) =>
-        teammateParticipantIds.some((t) => t.participantId === e.killerId),
-      )
-      .map((e) => ({
-        stolenBy:
-          teammateParticipantIds.find((t) => t.participantId === e.killerId)
-            ?.puuid ?? "",
-        stolenFrom:
-          teammateParticipantIds.find(
-            (t) => t.participantId === targetParticipantId,
-          )?.puuid ?? "",
-        timestamp: e.timestamp,
-      })),
-  );
+  return quadKills.flatMap(({ endedAt }) => {
+    const nextTeamKill = killEvents.find(
+      (e) =>
+        e.timestamp > endedAt &&
+        e.timestamp <= endedAt + PENTA_KILL_WINDOW_MS &&
+        team.some((p) => p.participantId === e.killerId),
+    );
+    if (!nextTeamKill || nextTeamKill.killerId === target.participantId) {
+      return [];
+    }
+
+    const stolenBy = team.find(
+      (p) => p.participantId === nextTeamKill.killerId,
+    );
+    return stolenBy
+      ? [
+          {
+            stolenBy: stolenBy.puuid,
+            stolenFrom: target.puuid,
+            timestamp: nextTeamKill.timestamp,
+          },
+        ]
+      : [];
+  });
 }
