@@ -9,7 +9,7 @@ export function registerEvents(
   commands: Command[],
   ctx: BotContext,
 ): void {
-  registerReady(client, ctx.logger);
+  registerReady(client, ctx);
   registerMessageCreate(client, commands, ctx);
   registerPresenceUpdate(client, ctx);
 }

@@ -5,8 +5,18 @@ export interface RiotAccount {
   puuid: string;
 }
 
+// spectator-v5 active game. gameQueueConfigId is the queue (450 = ARAM,
+// 0 = custom); gameId becomes the match-v5 id via toMatchId.
 export interface ActiveGame {
   gameId: number;
+  gameQueueConfigId: number;
+  participants: ActiveGameParticipant[];
+  [key: string]: unknown;
+}
+
+export interface ActiveGameParticipant {
+  puuid: string;
+  teamId: number;
   [key: string]: unknown;
 }
 

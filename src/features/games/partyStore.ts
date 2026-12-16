@@ -1,44 +1,115 @@
 import type { Redis } from "ioredis";
 
-// A Discord party's lobby, kept as a Redis hash keyed by party id:
-//   { [discordId]: puuid, ..., updatedAt: ISO timestamp }
+// Redis keys:
+// - <partyId>: hash of { [discordId]: puuid, ..., updatedAt, guildId } -
+//   who's in a Discord party's ARAM session right now.
+// - watching-parties: set of party ids with a game watcher running, so
+//   watchers can be resumed after a restart.
+// - game:<partyId>: the party's in-progress game (JSON CurrentGame).
+// - match:<matchId>: claim that a match is being tracked, so it's only
+//   saved and posted once.
 export type PartyHash = Record<string, string>;
 
-// How long a match stays claimed. Only needs to outlast the burst of
-// game-end events from one game; a day leaves plenty of margin.
-const MATCH_CLAIM_TTL_SECONDS = 24 * 60 * 60;
+export interface Party {
+  members: Record<string, string>; // discordId -> puuid
+  updatedAt?: string;
+  guildId?: string; // the server whose presence update last touched it
+}
+
+// A game a party was seen in by the spectator API, tracked until it ends.
+export interface CurrentGame {
+  matchId: string;
+  puuids: string[]; // the party members who are in it
+  guildId?: string;
+}
+
+const RESERVED_FIELDS = new Set(["updatedAt", "guildId"]);
+const WATCHING_KEY = "watching-parties";
+// Claims and current games only need to outlast one game plus the wait for
+// its match to be published; a day leaves plenty of margin.
+const TTL_SECONDS = 24 * 60 * 60;
+
+export const parseParty = (hash: PartyHash): Party => ({
+  members: Object.fromEntries(
+    Object.entries(hash).filter(([key]) => !RESERVED_FIELDS.has(key)),
+  ),
+  updatedAt: hash.updatedAt,
+  guildId: hash.guildId,
+});
 
 export function createPartyStore(
-  redis: Pick<Redis, "hset" | "hgetall" | "set">,
+  redis: Pick<
+    Redis,
+    | "hset"
+    | "hgetall"
+    | "hdel"
+    | "set"
+    | "get"
+    | "del"
+    | "sadd"
+    | "srem"
+    | "smembers"
+  >,
 ) {
   return {
     // Adds (or refreshes) a player in the party and bumps updatedAt.
+    // Returns true if they weren't in it already.
     async addPlayer(
       partyId: string,
       discordId: string,
       puuid: string,
-    ): Promise<void> {
-      await redis.hset(partyId, {
+      guildId?: string,
+    ): Promise<boolean> {
+      const added = await redis.hset(partyId, {
         [discordId]: puuid,
         updatedAt: new Date().toISOString(),
+        ...(guildId ? { guildId } : {}),
       });
+      return added > 0;
     },
 
-    getParty: (partyId: string): Promise<PartyHash> => redis.hgetall(partyId),
+    // Returns true if they were in the party.
+    removePlayer: async (
+      partyId: string,
+      discordId: string,
+    ): Promise<boolean> => (await redis.hdel(partyId, discordId)) > 0,
 
-    // Every party member leaving the game (in every server they share with
-    // the bot) fires a game-end event. Returns true for exactly one of them,
-    // so a match is only saved and posted once.
-    async claimMatch(matchId: string): Promise<boolean> {
-      const result = await redis.set(
-        `match:${matchId}`,
-        "1",
+    getParty: async (partyId: string): Promise<Party> =>
+      parseParty(await redis.hgetall(partyId)),
+
+    // True only for the first caller per match (Redis SET NX), so a match
+    // seen by two tracked parties is only saved and posted once.
+    claimMatch: async (matchId: string): Promise<boolean> =>
+      (await redis.set(`match:${matchId}`, "1", "EX", TTL_SECONDS, "NX")) ===
+      "OK",
+
+    async getCurrentGame(partyId: string): Promise<CurrentGame | null> {
+      const json = await redis.get(`game:${partyId}`);
+      return json ? (JSON.parse(json) as CurrentGame) : null;
+    },
+
+    async setCurrentGame(partyId: string, game: CurrentGame): Promise<void> {
+      await redis.set(
+        `game:${partyId}`,
+        JSON.stringify(game),
         "EX",
-        MATCH_CLAIM_TTL_SECONDS,
-        "NX",
+        TTL_SECONDS,
       );
-      return result === "OK";
     },
+
+    async clearCurrentGame(partyId: string): Promise<void> {
+      await redis.del(`game:${partyId}`);
+    },
+
+    async markWatching(partyId: string): Promise<void> {
+      await redis.sadd(WATCHING_KEY, partyId);
+    },
+
+    async unmarkWatching(partyId: string): Promise<void> {
+      await redis.srem(WATCHING_KEY, partyId);
+    },
+
+    listWatching: (): Promise<string[]> => redis.smembers(WATCHING_KEY),
   };
 }
 

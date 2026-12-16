@@ -1,9 +1,14 @@
 import { fetchJSON, HttpError, httpErrorFrom } from "../lib/http.ts";
 import type { Logger } from "../lib/logger.ts";
-import type { RiotAccount, RiotMatch, RiotMatchTimeline } from "./types.ts";
+import type {
+  ActiveGame,
+  RiotAccount,
+  RiotMatch,
+  RiotMatchTimeline,
+} from "./types.ts";
 
 const MATCHES_V5 = "/lol/match/v5/matches";
-const ARAM_QUEUE = 450;
+export const ARAM_QUEUE = 450;
 
 // Spectator-v5 is routed by platform (euw1) rather than region (europe),
 // unlike the account/match APIs - defaults to EUW to match those.
@@ -73,10 +78,10 @@ export function createRiotClient({
         `${regionalBaseUrl}${MATCHES_V5}/${matchId}/timeline`,
       ),
 
-    // Spectator lookup that distinguishes a 404 (game no longer live) from a
-    // transient error. Throws HttpError on other failures so withRetry can
-    // detect and extend the wait on a 429.
-    async isInGame(puuid: string): Promise<boolean> {
+    // The game the player is in right now, or null if they aren't in one
+    // (spectator answers 404). Throws HttpError on other failures so
+    // withRetry can detect and extend the wait on a 429.
+    async getActiveGame(puuid: string): Promise<ActiveGame | null> {
       const url = `${platformBaseUrl}/lol/spectator/v5/active-games/by-summoner/${puuid}`;
       const startedAt = Date.now();
       const res = await fetch(url, { headers });
@@ -85,9 +90,9 @@ export function createRiotClient({
         status: res.status,
         durationMs: Date.now() - startedAt,
       });
-      if (res.status === 404) return false;
+      if (res.status === 404) return null;
       if (!res.ok) throw httpErrorFrom(res);
-      return true;
+      return (await res.json()) as ActiveGame;
     },
   };
 }

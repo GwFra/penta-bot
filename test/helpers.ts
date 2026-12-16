@@ -2,7 +2,16 @@ import type { Presence } from "discord.js";
 import winston from "winston";
 import { createRiotClient } from "../src/riot/client.ts";
 import type { GameTrackingDeps } from "../src/features/games/tracking.ts";
-import type { PartyHash } from "../src/features/games/partyStore.ts";
+import type { MatchDeps } from "../src/features/games/matchResults.ts";
+import {
+  parseParty,
+  type CurrentGame,
+  type PartyHash,
+  type PartyStore,
+} from "../src/features/games/partyStore.ts";
+import type { WatcherDeps } from "../src/features/games/watcher.ts";
+import type { MatchResultSummary } from "../src/features/pentas/analysis.ts";
+import type { ActiveGame } from "../src/riot/types.ts";
 import type { User } from "../src/infra/db/schema.ts";
 import type { Scenario } from "./fixtures/scenarios.ts";
 
@@ -20,51 +29,87 @@ export const testRiot = () =>
     logger: silentLogger(),
   });
 
-// When the party's players joined the lobby - what handleGameStart writes
-// as the hash's updatedAt.
+// When the party's players joined the lobby - what addPlayer writes as the
+// hash's updatedAt.
 export const LOBBY_JOINED_AT = "2026-10-02T18:00:00.000Z";
 
-// A party hash as handleGameStart writes it: discordId -> puuid for each
-// player, plus updatedAt.
+// A party hash as addPlayer writes it: discordId -> puuid for each player,
+// plus updatedAt.
 export const partyHash = (...puuids: string[]): PartyHash => ({
   ...Object.fromEntries(puuids.map((p) => [`discord-${p}`, p])),
   updatedAt: LOBBY_JOINED_AT,
 });
 
-// Dependencies for features/games/tracking.ts, all in memory apart from
-// the real Riot client over the stubbed fetch:
-// - a party store seeded with `party`, whose claimMatch says yes once per
-//   match id (like Redis SET NX);
+// Dependencies for features/games (tracking, watcher, matchResults), all in
+// memory apart from the real Riot client over the stubbed fetch:
+// - a party store behaving like the Redis one: `party` is the hash for
+//   every party id, and addPlayer / removePlayer change it; claimMatch says
+//   yes once per match (SET NX); current games and the watched set are kept;
 // - a users table holding everyone in the party plus `trackedUsers`
 //   (discordId -> puuid) - only linked users ever get into a party;
-// - a stats repo that records what would have been saved.
+// - mocks for saving stats, posting results and starting a watcher.
 export function trackingDeps(
   party: PartyHash = {},
   trackedUsers: Record<string, string> = {},
 ) {
-  const getParty = vi.fn(async (_partyId: string) => party);
-  const addPlayer = vi.fn(
-    async (_partyId: string, _discordId: string, _puuid: string) => {},
-  );
   const claimed = new Set<string>();
-  const claimMatch = vi.fn(async (matchId: string) => {
-    if (claimed.has(matchId)) return false;
-    claimed.add(matchId);
-    return true;
-  });
+  const currentGames = new Map<string, CurrentGame>();
+  const watching = new Set<string>();
+  const parties: PartyStore = {
+    addPlayer: vi.fn(
+      async (
+        _partyId: string,
+        discordId: string,
+        puuid: string,
+        guildId?: string,
+      ) => {
+        const joined = !(discordId in party);
+        party[discordId] = puuid;
+        party.updatedAt = LOBBY_JOINED_AT;
+        if (guildId) party.guildId = guildId;
+        return joined;
+      },
+    ),
+    removePlayer: vi.fn(async (_partyId: string, discordId: string) => {
+      const wasInParty = discordId in party;
+      delete party[discordId];
+      return wasInParty;
+    }),
+    getParty: vi.fn(async (_partyId: string) => parseParty({ ...party })),
+    claimMatch: vi.fn(async (matchId: string) => {
+      if (claimed.has(matchId)) return false;
+      claimed.add(matchId);
+      return true;
+    }),
+    getCurrentGame: vi.fn(
+      async (partyId: string) => currentGames.get(partyId) ?? null,
+    ),
+    setCurrentGame: vi.fn(async (partyId: string, game: CurrentGame) => {
+      currentGames.set(partyId, game);
+    }),
+    clearCurrentGame: vi.fn(async (partyId: string) => {
+      currentGames.delete(partyId);
+    }),
+    markWatching: vi.fn(async (partyId: string) => {
+      watching.add(partyId);
+    }),
+    unmarkWatching: vi.fn(async (partyId: string) => {
+      watching.delete(partyId);
+    }),
+    listWatching: vi.fn(async () => [...watching]),
+  };
 
-  const { updatedAt: _, ...partyMembers } = party;
-  const userRows: User[] = Object.entries({
-    ...partyMembers,
-    ...trackedUsers,
-  }).map(([discordId, puuid], i) => ({
-    id: i + 1,
-    discordId,
-    discordName: discordId,
-    lolName: null,
-    puuid,
-    createdAt: null,
-  }));
+  const { members } = parseParty(party);
+  const userRows: User[] = Object.entries({ ...members, ...trackedUsers }).map(
+    ([discordId, puuid], i) => ({
+      id: i + 1,
+      discordId,
+      discordName: discordId,
+      lolName: null,
+      puuid,
+      createdAt: null,
+    }),
+  );
   const getUserByDiscordId = vi.fn(
     async (discordId: string) =>
       userRows.find((u) => u.discordId === discordId) ?? null,
@@ -74,27 +119,39 @@ export function trackingDeps(
   );
 
   const saveMatchStats = vi.fn(
+    async (_input: Parameters<MatchDeps["stats"]["saveMatchStats"]>[0]) => {},
+  );
+  const announce = vi.fn(
     async (
-      _input: Parameters<GameTrackingDeps["stats"]["saveMatchStats"]>[0],
+      _guildId: string | undefined,
+      _content: string,
+      _logContext?: Record<string, unknown>,
     ) => {},
+  );
+  const watch = vi.fn(
+    async (_partyId: string): Promise<MatchResultSummary[][]> => [],
   );
 
   const logger = silentLogger();
-  const deps: GameTrackingDeps = {
-    parties: { getParty, addPlayer, claimMatch },
+  const deps: WatcherDeps & GameTrackingDeps = {
+    parties,
     users: { getUserByDiscordId, getUserByPuuid },
     stats: { saveMatchStats },
     riot: testRiot(),
+    announce,
+    watchers: { watch },
     logger,
   };
   return {
     deps,
-    getParty,
-    addPlayer,
-    claimMatch,
+    parties,
+    party,
+    currentGames,
     getUserByDiscordId,
     getUserByPuuid,
     saveMatchStats,
+    announce,
+    watch,
     userRows,
     logger,
   };
@@ -158,15 +215,29 @@ export function fakeRiot(routes: RiotRoutes) {
   };
 }
 
-// The happy-path Riot responses for a scenario: game over, one match id.
+// What spectator-v5 returns while a scenario's match is being played.
+export const activeGameFor = (scenario: Scenario): ActiveGame => ({
+  gameId: Number(scenario.matchId.split("_")[1]),
+  gameQueueConfigId: 450,
+  participants: scenario.match.info.participants.map(({ puuid, teamId }) => ({
+    puuid,
+    teamId,
+  })),
+});
+
+// The happy-path Riot responses for a scenario: the game is live on the
+// first spectator check and over on the next; match-v5 has published it.
 export const routesFor = (scenario: Scenario): RiotRoutes => ({
-  spectator: [jsonResponse({}, 404, "Not Found")],
+  spectator: [
+    jsonResponse(activeGameFor(scenario)),
+    jsonResponse({}, 404, "Not Found"),
+  ],
   matchIds: jsonResponse([scenario.matchId]),
   timeline: jsonResponse(scenario.timeline),
   match: jsonResponse(scenario.match),
 });
 
-// Only the fields handleGameEnd reads off a Discord presence.
+// Only the fields handleEnterAram / handleLeaveAram read off a Discord presence.
 export const presenceWithParty = (partyId?: string): Presence =>
   ({
     activities: [
@@ -179,3 +250,25 @@ export const presenceWithParty = (partyId?: string): Presence =>
   }) as unknown as Presence;
 
 export const emptyPresence = { activities: [] } as unknown as Presence;
+
+// Only fake setTimeout and Date: faking setImmediate/nextTick/microtasks
+// stalls Response.json() inside fetchJSON.
+export const useFakeClock = () =>
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+// Moves the fake clock forward in stepMs steps until `promise` settles (a
+// watcher stopping, say), then returns it. Needs useFakeClock().
+export async function runUntilSettled<T>(
+  promise: Promise<T>,
+  { stepMs = 30_000, maxSteps = 500 } = {},
+): Promise<T> {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  for (let i = 0; i < maxSteps && !settled; i++) {
+    await vi.advanceTimersByTimeAsync(stepMs);
+  }
+  return promise;
+}

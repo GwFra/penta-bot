@@ -75,10 +75,10 @@ describe("Riot client", () => {
     expect(err).toMatchObject({ status: 429, retryAfterMs: 7000 });
   });
 
-  describe("isInGame", () => {
+  describe("getActiveGame", () => {
     it("uses the EUW platform host", async () => {
       const { url, headers } = await requestFor((riot) =>
-        riot.isInGame("puuid-alice"),
+        riot.getActiveGame("puuid-alice"),
       );
       expect(url).toBe(
         "https://euw1.api.riotgames.com/lol/spectator/v5/active-games/by-summoner/puuid-alice",
@@ -87,18 +87,22 @@ describe("Riot client", () => {
     });
 
     it.each([
-      [200, true],
-      [404, false],
-    ])("returns %s -> %s", async (status, expected) => {
-      stubFetch(async () => jsonResponse({}, status));
-      await expect(testRiot().isInGame("puuid-alice")).resolves.toBe(expected);
+      [200, { gameId: 7000000004 }],
+      [404, null],
+    ])("returns %s -> %j", async (status, expected) => {
+      stubFetch(async () => jsonResponse({ gameId: 7000000004 }, status));
+      await expect(testRiot().getActiveGame("puuid-alice")).resolves.toEqual(
+        expected,
+      );
     });
 
     it("throws HttpError on other failures", async () => {
       stubFetch(async () =>
         jsonResponse({}, 429, "Too Many Requests", { "Retry-After": "3" }),
       );
-      await expect(testRiot().isInGame("puuid-alice")).rejects.toMatchObject({
+      await expect(
+        testRiot().getActiveGame("puuid-alice"),
+      ).rejects.toMatchObject({
         status: 429,
         retryAfterMs: 3000,
       });
