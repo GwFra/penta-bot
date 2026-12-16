@@ -3,19 +3,24 @@
 // 1. A tracked user enters an ARAM lobby -> handleGameStart adds them to
 //    their Discord party's hash in Redis.
 // 2. They leave the game -> handleGameEnd confirms the game is over, finds
-//    the match, and analyses it for everyone in the party.
-import type { Presence } from "discord.js";
+//    and claims the match, analyses it for everyone in the party, saves the
+//    stats and posts them in the server's system channel.
+import type { Guild, Presence } from "discord.js";
+import type { User } from "../../infra/db/schema.ts";
 import type { Logger } from "../../lib/logger.ts";
 import { withRetry } from "../../lib/retry.ts";
 import type { RiotClient } from "../../riot/client.ts";
 import type { UserRepo } from "../accounts/userRepo.ts";
 import { analyseMatch, type MatchResultSummary } from "../pentas/analysis.ts";
+import { formatMatchResults } from "../pentas/resultsMessage.ts";
+import type { StatsRepo } from "../pentas/statsRepo.ts";
 import type { PartyStore } from "./partyStore.ts";
 
 export const MOCK_PARTY_ID = "EXAMPLE_PARTY_ID";
 
 export interface GameTrackingDeps {
-  users: Pick<UserRepo, "getUserByDiscordId">;
+  users: Pick<UserRepo, "getUserByDiscordId" | "getUserByPuuid">;
+  stats: Pick<StatsRepo, "saveMatchStats">;
   parties: PartyStore;
   riot: RiotClient;
   logger: Logger;
@@ -72,7 +77,7 @@ export async function handleGameStart(
 export async function handleGameEnd(
   oldPresence: Presence,
   _: Presence,
-  { parties, riot, logger }: GameTrackingDeps,
+  { users, stats, parties, riot, logger }: GameTrackingDeps,
 ): Promise<MatchResultSummary[] | undefined> {
   // Could come from previous presence?
   const partyId = oldPresence.activities[0]?.party?.id || MOCK_PARTY_ID;
@@ -125,6 +130,13 @@ export async function handleGameEnd(
     }
 
     const matchId = latestMatchId[0];
+    // Claimed before fetching, so the other party members' game-end events
+    // don't each spend Riot calls on the same match.
+    if (!(await parties.claimMatch(matchId))) {
+      log.info("Match {matchId} is already being handled", { matchId });
+      return;
+    }
+
     const matchTimeline = await riot.getTimeline(matchId);
     const matchData = await riot.getMatch(matchId);
     const results = analyseMatch(matchData, matchTimeline, playerPuuids);
@@ -133,6 +145,103 @@ export async function handleGameEnd(
       playerCount: playerPuuids.length,
       results,
     });
+
+    const usersByPuuid = await findUsers(results, users);
+    await saveResults(matchId, results, usersByPuuid, stats, log);
+    await postResults(
+      oldPresence.guild,
+      formatMatchResults(matchId, results, usersByPuuid),
+      log,
+    );
     return results;
+  }
+}
+
+// The users rows for the analysed players, keyed by puuid. Every tracked
+// player came from the users table, so a miss means they unlinked mid-game.
+async function findUsers(
+  results: MatchResultSummary[],
+  users: GameTrackingDeps["users"],
+): Promise<Map<string, User>> {
+  const found = await Promise.all(
+    results.map((r) => users.getUserByPuuid(r.discordId ?? "")),
+  );
+  return new Map(
+    found.filter((u): u is User => u?.puuid != null).map((u) => [u.puuid!, u]),
+  );
+}
+
+async function saveResults(
+  matchId: string,
+  results: MatchResultSummary[],
+  usersByPuuid: Map<string, User>,
+  stats: GameTrackingDeps["stats"],
+  log: Logger,
+): Promise<void> {
+  try {
+    await Promise.all(
+      results.map((r) => {
+        const user = usersByPuuid.get(r.discordId ?? "");
+        if (!user) {
+          log.warn("No user found for {puuid}, not saving their stats", {
+            matchId,
+            puuid: r.discordId,
+          });
+          return;
+        }
+        return stats.saveMatchStats({
+          userId: user.id,
+          matchId,
+          pentaKills: r.pentaKills,
+          snowballsHit: r.snowballsHit,
+          snowballsMissed: r.snowballsMissed,
+          stolenPentas: r.stolenPentas.flatMap((s) => {
+            const by = usersByPuuid.get(s.stolenBy);
+            const from = usersByPuuid.get(s.stolenFrom);
+            return by && from
+              ? [
+                  {
+                    stolenBy: by.id,
+                    stolenFrom: from.id,
+                    timestamp: s.timestamp,
+                  },
+                ]
+              : [];
+          }),
+        });
+      }),
+    );
+    log.info("Saved stats for match {matchId}", { matchId });
+  } catch (err) {
+    log.error("Failed to save stats for match {matchId}", { matchId, err });
+  }
+}
+
+// Posts in the server's system channel. Mentions are rendered but don't
+// ping anyone - this goes out after every tracked game.
+async function postResults(
+  guild: Guild | null | undefined,
+  content: string,
+  log: Logger,
+): Promise<void> {
+  const channel = guild?.systemChannel;
+  if (!channel) {
+    log.warn("Server {guildId} has no system channel to post results in", {
+      guildId: guild?.id,
+    });
+    return;
+  }
+  try {
+    await channel.send({ content, allowedMentions: { parse: [] } });
+    log.info("Posted results in #{channelName}", {
+      guildId: guild.id,
+      channelName: channel.name,
+    });
+  } catch (err) {
+    log.error("Failed to post results in #{channelName}", {
+      guildId: guild.id,
+      channelName: channel.name,
+      err,
+    });
   }
 }
