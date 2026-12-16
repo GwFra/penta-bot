@@ -1,118 +1,166 @@
-# PRIVACY_POLICY.md
-
 # Penta Bot — Privacy Policy
 
-**Effective Date:** 27 June 2026  
+**Effective date:** 16 December 2026  
 **Developer:** gwfranklin  
 **Contact:** george.franklin66@gmail.com
+
+> The website shows this policy at `/privacy` (`web/src/pages/Privacy.tsx`).
+> Keep the two in sync when either changes.
 
 ---
 
 ## 1. Overview
 
-This Privacy Policy explains how **Penta Bot** collects, uses, and stores data when used in Discord.
+This policy explains what data **Penta Bot** ("the Bot", "we") collects, why,
+and how long it is kept. It covers the Discord bot and the Penta Bot website,
+including the page you use to link your League of Legends account.
 
 ---
 
-## 2. Data We Collect
+## 2. Data we collect
 
-Penta Bot collects only the data required to provide its functionality:
+### When you link your League account
 
-### Discord Identifiers
+You sign in with Discord and grant the `identify` and `connections` scopes. We
+then:
 
-- User IDs
-- Server (Guild) IDs
+- store your **Discord user ID** and **Discord username**;
+- read your list of Discord connections **once**, to find your League of
+  Legends connection, and store only its **Riot ID** (name and tag);
+- send that Riot ID to the Riot Games API to look up your **PUUID** (Riot's
+  account identifier), and store it.
 
-### Game Data
+We don't store your Discord access token, your email address or any of your
+other connections.
 
-- Match history and gameplay statistics
+### Game data, for linked members
 
-### User-Uploaded Images
+When a linked member plays an ARAM game, we fetch the match from the Riot Games
+API and store:
 
-- Images uploaded for bot customisation features
+- the **match ID**;
+- **pentakills**, **snowballs hit** and **snowballs missed**;
+- **stolen pentakills**: the match ID, which linked member took the kill, which
+  linked member it was taken from, and when in the game it happened.
 
----
+### Discord activity (presence)
 
-## 3. Data We Do NOT Collect
+The Bot receives the online status and activity of members in servers it has
+been added to. It uses this only to notice when a linked member starts or
+finishes a League of Legends ARAM game. While that game is being tracked, the
+member's Discord ID, PUUID, Discord party ID and the time they joined the lobby
+are kept in a cache. We don't store presence for members who haven't linked an
+account, though their Discord ID and username can appear in logs (see below).
 
-The Bot does **not** collect or store:
+### Messages
 
-- Discord messages
-- AI prompts
-- AI-generated responses
-- Private conversations
-- Unrelated personal data
+The Bot reads messages in channels it can see, to spot commands that start with
+`!`. It doesn't store messages. When you run a command, we log the command name,
+its arguments, and your Discord ID and username.
 
----
+### Logs
 
-## 4. Data Retention
-
-- All data is retained indefinitely
-- Data remains stored until a deletion request is made
-
----
-
-## 5. Data Deletion
-
-Users may request deletion of their data at any time by contacting:
-
-📧 george.franklin66@gmail.com
-
-All data associated with the user will be permanently deleted within **30 days** of verification.
-
----
-
-## 6. Legal Basis for Processing (UK GDPR)
-
-We process data under:
-
-- Legitimate interest (bot functionality)
-- Contract necessity (providing the service)
+Operational logs can contain Discord IDs, usernames, Riot IDs, PUUIDs, match IDs
+and party IDs. We use them to run and fix the Bot.
 
 ---
 
-## 7. Data Storage and Security
+## 3. Data we don't collect
 
-- Hosted on AWS (London, United Kingdom)
-- Database: Neon PostgreSQL (encrypted at rest)
-- Secrets stored securely using AWS Secrets Manager
-- Backups managed within AWS infrastructure
-
----
-
-## 8. Data Sharing
-
-We do not sell or share user data.
-
-Data may be processed by:
-
-- Discord
-- AWS
-- Neon PostgreSQL
-
-These providers operate under their own privacy policies.
+- The content of your messages, other than the command lines described above
+- Discord access tokens, passwords or email addresses
+- Payment details
+- Any Discord connection other than League of Legends
 
 ---
 
-## 9. Your Rights (UK GDPR)
+## 4. How we use your data
 
-You have the right to:
+- To track the ARAM games of linked members and work out their stats
+- To answer commands. Stats are visible to other members of the server: for
+  example, anyone can run `!history @you` to see your combined K/D/A, and
+  `!leaderboard` lists stats for linked members.
+- To keep the Bot running, secure and fixed
 
-- Access your data
-- Request correction
-- Request deletion
-- Object to processing
-
----
-
-## 10. Children’s Privacy
-
-Users must comply with Discord’s minimum age requirements.
+We don't use your data for advertising, and we don't sell it.
 
 ---
 
-## 11. Contact
+## 5. Legal basis (UK GDPR)
 
-For privacy-related requests:
+- **Contract:** to provide the service you asked for when you linked your
+  account.
+- **Legitimate interests:** to run, secure and improve the Bot, including
+  reading activity and messages in servers that added it.
 
-📧 george.franklin66@gmail.com
+---
+
+## 6. Who processes your data
+
+We don't sell or share your data. These providers process it to run the Bot,
+each under its own privacy policy:
+
+- **Discord**: sign-in, messages and activity
+- **Riot Games**: we send Riot IDs and PUUIDs to the Riot Games API to fetch
+  account and match data
+- **Railway**: hosts the Bot, its website, the activity cache and logs
+- **Neon**: hosts the Postgres database
+
+Some of these providers may process data outside the United Kingdom.
+
+---
+
+## 7. How long we keep it
+
+- **Account and game data:** until you ask us to delete it, or the Bot shuts
+  down.
+- **Activity cache:** used only while a game is tracked; it holds your Discord
+  ID, PUUID, party ID and the time you joined the lobby.
+- **Logs:** kept for the hosting provider's log retention period.
+
+---
+
+## 8. Deleting your data and your rights
+
+To have your data deleted, email george.franklin66@gmail.com from an address we
+can verify, or tell us your Discord username. We'll delete your account record,
+and with it your game stats and stolen-penta records, within **30 days** of
+verifying the request.
+
+Under UK GDPR you have the right to:
+
+- access your data
+- correct it
+- have it deleted
+- object to or restrict how we process it
+- receive a copy in a portable format
+
+You can also complain to the UK Information Commissioner's Office
+(ico.org.uk).
+
+---
+
+## 9. Security
+
+- Connections to Discord, Riot Games and the database are encrypted (TLS).
+- The database is encrypted at rest by Neon.
+- Secrets such as API keys are kept as environment variables in the hosting
+  provider, not in the source code.
+
+---
+
+## 10. Children
+
+You must meet Discord's minimum age to use the Bot.
+
+---
+
+## 11. Changes to this policy
+
+When this policy changes, we'll update the effective date above.
+
+---
+
+## 12. Contact
+
+For privacy questions or requests: george.franklin66@gmail.com

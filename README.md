@@ -8,8 +8,10 @@ membership is kept in Redis.
 
 ## Project structure
 
-TypeScript throughout, running as native ESM. All app code lives in `src/`;
-`npm run build` compiles it to `dist/`.
+TypeScript throughout, running as native ESM. The bot lives in `src/`; the
+public website (landing, privacy and terms pages) lives in `web/`.
+`npm run build` compiles `src/` to `dist/` and builds the website into
+`web/dist/`.
 
 ```
 src/
@@ -46,9 +48,9 @@ src/
 │   │   ├── index.ts            -> createDb() - Drizzle over Neon
 │   │   └── schema.ts           -> users, match_stats, stolen_pentas
 │   └── redis.ts                -> createRedis()
-├── web/                        -> Express server for the Discord OAuth2 account-link flow
+├── web/                        -> Express server: website, /invite and the Discord OAuth2 account-link flow
 │   ├── server.ts
-│   ├── pages.ts                -> success / error HTML pages
+│   ├── pages.ts                -> account-link success / error HTML pages
 │   └── assets/
 └── lib/                        -> small, app-agnostic helpers
     ├── http.ts                 -> fetchJSON + HttpError
@@ -63,12 +65,25 @@ test/
 ├── integration/                -> handleGameStart/End end to end; Riot-format timeline fixtures
 └── fixtures/                   -> synthetic scenarios + Riot-format timelines (see Testing)
 
+web/                            -> the public website: React + Tailwind + shadcn/ui, built with Vite
+├── index.html, privacy.html, terms.html  -> one HTML entry per page (no client-side router)
+├── vite.config.ts              -> builds into web/dist, which src/web/server.ts serves
+├── components.json             -> shadcn config (components go in src/components/ui)
+└── src/
+    ├── entries/                -> one tiny entry per page that mounts its component
+    ├── pages/                  -> Landing, Privacy, Terms
+    ├── components/             -> site components (header, footer, divider...)
+    │   └── ui/                 -> shadcn components (button, card, badge, table)
+    ├── lib/site.ts             -> shared links, contact details, Riot legal notice
+    └── index.css               -> Tailwind + theme colours
+
 scripts/                        -> one-off dev scripts (Riot/Redis examples, migrate)
 drizzle.config.ts               -> drizzle-kit config for `npm run db:push`
 tsconfig.json                   -> type-checks everything (src, test, scripts)
 tsconfig.build.json             -> compiles src/ only into dist/
 vitest.config.ts                -> test runner config (setup file, coverage)
 docker-compose.yml              -> Seq, the local log viewer (see Logging)
+Dockerfile                      -> production image: bot + website in one process (see Docker)
 ```
 
 ### How the layers depend on each other
@@ -175,8 +190,20 @@ All commands use the `!` prefix.
   account API, and upserts the `users` row. It then shows a success or error
   page.
 
-Static assets are served from `src/web/assets` relative to the working
-directory, so run the bot from the repo root.
+### Website (`web/`, served by `src/web/server.ts`)
+
+- `GET /` is the landing page; `/privacy` and `/terms` are the privacy
+  policy and terms of service. They're static files from `web/dist`, so run
+  `npm run build:web` first.
+- `GET /invite` redirects to Discord's add-bot screen, built from
+  `CLIENT_ID` with the View Channels, Send Messages and Read Message History
+  permissions.
+- The privacy and terms pages are written out in
+  `web/src/pages/Privacy.tsx` and `Terms.tsx`. Keep them in sync with
+  `PRIVACY_POLICY.md` and `TERMS_OF_SERVICE.md`.
+
+Static files (`src/web/assets` and `web/dist`) are served relative to the
+working directory, so run the bot from the repo root.
 
 ### Data storage
 
@@ -241,19 +268,73 @@ npm run dev        # runs src/ directly with tsx, restarting on changes
 or build and run the compiled output:
 
 ```bash
-npm run build      # tsc -p tsconfig.build.json -> dist/
+npm run build      # tsc -p tsconfig.build.json -> dist/, then the website -> web/dist/
 npm run start      # node dist/index.js
 ```
 
 ### Other scripts
 
-| Script                  | What it does                                         |
-| ----------------------- | ---------------------------------------------------- |
-| `npm run typecheck`     | Type-checks src, tests and scripts without emitting  |
-| `npm run lint`          | ESLint                                               |
-| `npm run format`        | Prettier (`format:check` to verify only)             |
-| `npm run riot:example`  | Fetches `DEV_PUUID`'s latest ARAM match and timeline |
-| `npm run redis:example` | Writes and reads an example party hash               |
+| Script                  | What it does                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------- |
+| `npm run typecheck`     | Type-checks src, tests, scripts and web/ without emitting                                         |
+| `npm run build:web`     | Builds only the website into `web/dist/`                                                          |
+| `npm run dev:web`       | Vite dev server for the website; proxies `/auth`, `/invite` and `/assets` to the bot on port 3000 |
+| `npm run lint`          | ESLint                                                                                            |
+| `npm run format`        | Prettier (`format:check` to verify only)                                                          |
+| `npm run riot:example`  | Fetches `DEV_PUUID`'s latest ARAM match and timeline                                              |
+| `npm run redis:example` | Writes and reads an example party hash                                                            |
+| `npm run docker:build`  | Builds the production Docker image (see Docker)                                                   |
+| `npm run docker:run`    | Runs that image with your `.env` on port 3000                                                     |
+| `npm run seq:up`        | Starts Seq, the local log viewer, with Docker Compose (see Logging)                               |
+| `npm run seq:down`      | Stops Seq; its saved logs are kept for next time                                                  |
+
+## Docker
+
+The `Dockerfile` builds one image that runs the bot and its website together,
+the same as `npm run start`. This is what gets deployed.
+
+```bash
+npm run docker:build   # docker build -t penta-bot .
+npm run docker:run     # runs it with your .env on port 3000
+```
+
+Then open http://localhost:3000. `docker:run` runs:
+
+```bash
+docker run --rm --init --name penta-bot --env-file .env -e LOG_FILE= -e SEQ_URL= -p 3000:3000 penta-bot
+```
+
+`--init` lets Ctrl+C stop the container (Node running as the container's
+first process ignores it otherwise), `--rm` deletes the container when it
+stops, and `--name` lets you run `docker logs penta-bot` or
+`docker stop penta-bot` from another terminal.
+
+How the image is built:
+
+- **Build stage:** `npm ci`, `npm run build` (bot into `dist/`, website into
+  `web/dist/`), then the dev dependencies are removed.
+- **Run stage:** copies `dist/`, `web/dist/`, `src/web/assets/` and the
+  production `node_modules` into `/app`, and runs `node dist/index.js` as the
+  unprivileged `node` user. The server listens on `PORT` (default `3000`).
+- **Config** comes from environment variables only. `.dockerignore` keeps
+  `.env` out of the image, so pass it with `--env-file` or set the variables
+  on the host.
+
+Things to know when running it:
+
+- **`localhost` means the container itself.** If `REDIS_URL` (or `SEQ_URL`)
+  points at a service on your machine, use `host.docker.internal` instead,
+  e.g. `REDIS_URL=redis://host.docker.internal:6379`. Without a reachable
+  Redis, ioredis logs connection errors on repeat.
+- **File logging is off** (`LOG_FILE` is empty in the image), so logs go to
+  stdout: `docker logs penta-bot` locally, or the host's log viewer. The
+  `-e LOG_FILE=` above stops a `LOG_FILE` in your `.env` turning it back on,
+  because the `node` user can't write a `logs/` folder in `/app`.
+- **It logs in as the real bot.** With your real `DISCORD_TOKEN`, stop
+  `npm run dev` first, or both copies will track the same games.
+- **A failed Discord login exits the process**, and the website goes down
+  with it. On a host that restarts crashed containers, a bad token means a
+  restart loop.
 
 ## Logging
 
@@ -282,7 +363,7 @@ Events go to:
 ### Seeing what happened in a game
 
 ```bash
-docker compose up -d seq   # Seq on http://localhost:5341
+npm run seq:up             # Seq on http://localhost:5341
 # in .env: SEQ_URL=http://localhost:5341 and LOG_LEVEL=debug
 npm run dev
 ```

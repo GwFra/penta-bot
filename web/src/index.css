@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+/*
+ * Theme: dark navy panels, gold trim and a teal glow. shadcn's components
+ * read the semantic tokens (--background, --primary, ...); the site's own
+ * components can also use the raw palette (gold-*, teal-*, ...).
+ */
+:root {
+  --radius: 0.125rem;
+
+  --background: #010a13;
+  --foreground: #f0e6d2;
+  --card: #091428;
+  --card-foreground: #f0e6d2;
+  --popover: #091428;
+  --popover-foreground: #f0e6d2;
+  --primary: #c8aa6e;
+  --primary-foreground: #010a13;
+  --secondary: #1e2328;
+  --secondary-foreground: #f0e6d2;
+  --muted: #1e2328;
+  --muted-foreground: #a09b8c;
+  --accent: #0a323c;
+  --accent-foreground: #cdfafa;
+  --destructive: #be1e37;
+  --border: #463714;
+  --input: #463714;
+  --ring: #c8aa6e;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 1px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@theme {
+  --color-gold-100: #f0e6d2;
+  --color-gold-200: #c8aa6e;
+  --color-gold-300: #c89b3c;
+  --color-gold-400: #785a28;
+  --color-gold-500: #463714;
+
+  --color-teal-100: #cdfafa;
+  --color-teal-200: #0ac8b9;
+  --color-teal-300: #0397ab;
+  --color-teal-400: #005a82;
+  --color-teal-500: #0a323c;
+
+  --color-navy-900: #010a13;
+  --color-navy-800: #091428;
+  --color-navy-700: #0a1428;
+
+  --color-enemy: #be1e37;
+
+  --font-display:
+    "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family:
+      system-ui,
+      -apple-system,
+      "Segoe UI",
+      sans-serif;
+    /* A faint arena glow behind everything. */
+    background-image:
+      radial-gradient(
+        ellipse 80% 50% at 50% 0%,
+        rgb(10 200 185 / 0.08),
+        transparent 70%
+      ),
+      radial-gradient(
+        ellipse 60% 40% at 50% 100%,
+        rgb(200 170 110 / 0.06),
+        transparent 70%
+      );
+    background-attachment: fixed;
+  }
+}
+
+/* Uppercase, widely spaced serif headings. */
+@utility font-heading {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+/* Gold top-to-bottom gradient text for the big titles. */
+@utility text-gilded {
+  background: linear-gradient(
+    180deg,
+    var(--color-gold-100) 20%,
+    var(--color-gold-200) 100%
+  );
+  background-clip: text;
+  color: transparent;
+}
+
+/* A thin gold frame with a darker inner edge, used on panels. */
+@utility frame {
+  border: 1px solid var(--color-gold-400);
+  box-shadow:
+    inset 0 0 0 1px rgb(1 10 19 / 0.9),
+    inset 0 0 0 2px rgb(70 55 20 / 0.6),
+    0 10px 30px rgb(0 0 0 / 0.45);
+}

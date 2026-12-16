@@ -1,0 +1,27 @@
+# Keep secrets, build output and local-only files out of the image.
+.env
+.env.*
+!.env.sample
+
+node_modules
+dist
+web/dist
+coverage
+logs
+
+.git
+.github
+.husky
+.vscode
+.DS_Store
+
+# Not needed to build or run the bot
+test
+Dockerfile
+.dockerignore
+docker-compose.yml
+*.webp
+example-response.json
+match-timeline.json
+presence.json
+earlier-timeline-response.json
