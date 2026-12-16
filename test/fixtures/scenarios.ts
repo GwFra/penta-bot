@@ -262,7 +262,7 @@ export const twoQuadsBothStolen: Scenario = {
   ],
 };
 
-// --- Scenarios the current code gets wrong ---------------------------------
+// --- Stolen-penta edge cases ----------------------------------------------
 
 const realPentaMatch = makeMatch({
   1: {
@@ -281,11 +281,7 @@ export const realPenta: Scenario = {
   name: "alice gets a real penta",
   description:
     "Five kills in a row by Alice. Her 5th kill lands inside her own " +
-    "steal window, and since she's in the killerIds list it's recorded " +
-    "as Alice stealing a penta from herself.",
-  knownBug:
-    "findStolenPentas treats the target as their own teammate - it should " +
-    "exclude targetParticipantId from the killers it checks.",
+    "steal window, but she took it herself - nothing was stolen.",
   matchId: "EUW1_7000000007",
   trackedPuuids: [PUUID.alice, PUUID.bob],
   match: realPentaMatch,
@@ -311,9 +307,6 @@ export const enemyTrackedKill: Scenario = {
   description:
     "Alice and Dave queued separately and landed on opposite teams. Dave " +
     "kills Bob 6s after Alice's quad - that's not a stolen penta.",
-  knownBug:
-    "findStolenPentas never checks teamId, so any tracked player's kill " +
-    "in the window counts, including enemies.",
   matchId: "EUW1_7000000008",
   trackedPuuids: [PUUID.alice, PUUID.dave],
   match: enemyTrackedKillMatch,
@@ -338,9 +331,6 @@ export const doubleSteal: Scenario = {
   description:
     "After Alice's quad, Bob kills the last enemy, then Carol kills a " +
     "respawned enemy 12s later. One quad can only lose one penta.",
-  knownBug:
-    "Every tracked kill in the 30s window becomes a stolen_pentas row; " +
-    "only the first one after the quad should count.",
   matchId: "EUW1_7000000009",
   trackedPuuids: [PUUID.alice, PUUID.bob, PUUID.carol],
   match: doubleStealMatch,
@@ -374,9 +364,6 @@ export const trackedPlayerNotInMatch: Scenario = {
   description:
     "Ghost was in the Discord party hash but dodged / left before the " +
     "game. They should be skipped.",
-  knownBug:
-    "The killerIds map destructures playerGameData before the " +
-    "`!== undefined` filter runs, so this throws a TypeError.",
   matchId: "EUW1_7000000010",
   trackedPuuids: [PUUID.alice, PUUID.ghost],
   match: trackedPlayerNotInMatchMatch,

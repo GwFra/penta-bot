@@ -30,15 +30,11 @@ export const pentaScenarios: Scenario[] = [
     name: "Katarina's penta, party tracked",
     description:
       "A clean penta: p3 gets all five kills. No steal should be recorded.",
-    knownBug:
-      "p3's own 5th kill lands in the steal window and is recorded as p3 " +
-      "stealing a penta from themselves.",
     tracked: PARTY,
   }),
   pentaAchieved.scenario({
     name: "Katarina's penta, only Katarina tracked",
     description: "Solo-tracked player gets a penta - still no steal.",
-    knownBug: "Same self-steal: the quad player is in their own killer list.",
     tracked: [3],
   }),
   pentaStolen.scenario({
