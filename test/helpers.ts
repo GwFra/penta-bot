@@ -3,6 +3,7 @@ import winston from "winston";
 import { createRiotClient } from "../src/riot/client.ts";
 import type { GameTrackingDeps } from "../src/features/games/tracking.ts";
 import type { PartyHash } from "../src/features/games/partyStore.ts";
+import type { User } from "../src/infra/db/schema.ts";
 import type { Scenario } from "./fixtures/scenarios.ts";
 
 export const TEST_API_KEY = "test-key";
@@ -19,9 +20,24 @@ export const testRiot = () =>
     logger: silentLogger(),
   });
 
-// Dependencies for features/games/tracking.ts: an in-memory party store
-// seeded with `party`, a users repo that knows `trackedUsers`
-// (discordId -> puuid), and the real Riot client over the stubbed fetch.
+// When the party's players joined the lobby - what handleGameStart writes
+// as the hash's updatedAt.
+export const LOBBY_JOINED_AT = "2026-10-02T18:00:00.000Z";
+
+// A party hash as handleGameStart writes it: discordId -> puuid for each
+// player, plus updatedAt.
+export const partyHash = (...puuids: string[]): PartyHash => ({
+  ...Object.fromEntries(puuids.map((p) => [`discord-${p}`, p])),
+  updatedAt: LOBBY_JOINED_AT,
+});
+
+// Dependencies for features/games/tracking.ts, all in memory apart from
+// the real Riot client over the stubbed fetch:
+// - a party store seeded with `party`, whose claimMatch says yes once per
+//   match id (like Redis SET NX);
+// - a users table holding everyone in the party plus `trackedUsers`
+//   (discordId -> puuid) - only linked users ever get into a party;
+// - a stats repo that records what would have been saved.
 export function trackingDeps(
   party: PartyHash = {},
   trackedUsers: Record<string, string> = {},
@@ -30,21 +46,58 @@ export function trackingDeps(
   const addPlayer = vi.fn(
     async (_partyId: string, _discordId: string, _puuid: string) => {},
   );
-  const getUserByDiscordId = vi.fn(async (discordId: string) =>
-    discordId in trackedUsers
-      ? ({ puuid: trackedUsers[discordId] } as Awaited<
-          ReturnType<GameTrackingDeps["users"]["getUserByDiscordId"]>
-        >)
-      : null,
+  const claimed = new Set<string>();
+  const claimMatch = vi.fn(async (matchId: string) => {
+    if (claimed.has(matchId)) return false;
+    claimed.add(matchId);
+    return true;
+  });
+
+  const { updatedAt: _, ...partyMembers } = party;
+  const userRows: User[] = Object.entries({
+    ...partyMembers,
+    ...trackedUsers,
+  }).map(([discordId, puuid], i) => ({
+    id: i + 1,
+    discordId,
+    discordName: discordId,
+    lolName: null,
+    puuid,
+    createdAt: null,
+  }));
+  const getUserByDiscordId = vi.fn(
+    async (discordId: string) =>
+      userRows.find((u) => u.discordId === discordId) ?? null,
   );
+  const getUserByPuuid = vi.fn(
+    async (puuid: string) => userRows.find((u) => u.puuid === puuid) ?? null,
+  );
+
+  const saveMatchStats = vi.fn(
+    async (
+      _input: Parameters<GameTrackingDeps["stats"]["saveMatchStats"]>[0],
+    ) => {},
+  );
+
   const logger = silentLogger();
   const deps: GameTrackingDeps = {
-    parties: { getParty, addPlayer },
-    users: { getUserByDiscordId },
+    parties: { getParty, addPlayer, claimMatch },
+    users: { getUserByDiscordId, getUserByPuuid },
+    stats: { saveMatchStats },
     riot: testRiot(),
     logger,
   };
-  return { deps, getParty, addPlayer, getUserByDiscordId, logger };
+  return {
+    deps,
+    getParty,
+    addPlayer,
+    claimMatch,
+    getUserByDiscordId,
+    getUserByPuuid,
+    saveMatchStats,
+    userRows,
+    logger,
+  };
 }
 
 export const jsonResponse = (

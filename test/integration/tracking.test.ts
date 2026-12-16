@@ -11,6 +11,8 @@ import {
   emptyPresence,
   fakeRiot,
   jsonResponse,
+  LOBBY_JOINED_AT,
+  partyHash,
   presenceWithParty,
   routesFor,
   stubFetch,
@@ -26,12 +28,6 @@ const withParty = (party: PartyHash) => {
 };
 
 const PARTY_ID = "party-1234";
-// What handleGameStart writes: discordId -> puuid, plus an ISO timestamp.
-const LOBBY_JOINED_AT = "2026-10-02T18:00:00.000Z";
-const partyHash = (...puuids: string[]): Record<string, string> => ({
-  ...Object.fromEntries(puuids.map((p) => [`discord-${p}`, p])),
-  updatedAt: LOBBY_JOINED_AT,
-});
 
 const notFound = () => jsonResponse({}, 404, "Not Found");
 const live = () => jsonResponse({ gameId: 7000000004 });

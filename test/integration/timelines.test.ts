@@ -17,6 +17,7 @@ import {
 import {
   emptyPresence,
   fakeRiot,
+  partyHash,
   presenceWithParty,
   routesFor,
   stubFetch,
@@ -86,12 +87,7 @@ describe("handleGameEnd - real timeline", () => {
   for (const scenario of timelineScenarios) {
     const test = scenario.knownBug ? it.fails : it;
     test(scenario.name, async () => {
-      const { deps } = trackingDeps({
-        ...Object.fromEntries(
-          scenario.trackedPuuids.map((p, i) => [`discord-${i}`, p]),
-        ),
-        updatedAt: "2024-12-15T00:21:00.000Z",
-      });
+      const { deps } = trackingDeps(partyHash(...scenario.trackedPuuids));
       stubFetch(fakeRiot(routesFor(scenario)));
 
       await expect(
