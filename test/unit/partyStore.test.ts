@@ -38,4 +38,22 @@ describe("partyStore", () => {
     });
     expect(redis.hgetall).toHaveBeenCalledWith("party-1");
   });
+
+  it("remembers a player's party for 3 hours", async () => {
+    const redis = {
+      set: vi.fn(async () => "OK"),
+      get: vi.fn(async () => null),
+    };
+    const store = createPartyStore(redis as never);
+
+    await store.setPlayerParty("discord-1", "party-1");
+    expect(redis.set).toHaveBeenCalledWith(
+      "player:discord-1",
+      "party-1",
+      "EX",
+      3 * 60 * 60,
+    );
+    await expect(store.getPlayerParty("discord-1")).resolves.toBeUndefined();
+    expect(redis.get).toHaveBeenCalledWith("player:discord-1");
+  });
 });

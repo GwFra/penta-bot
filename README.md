@@ -148,21 +148,30 @@ when each game starts and ends. Presence alone can't: it drops out
 mid-game, and may not change at all between back-to-back games.
 
 `bot/events/presenceUpdate.ts` treats a presence as "in ARAM" when it has a
-`League of Legends` activity whose `details` is `ARAM`.
+`League of Legends` activity whose `details` starts with `ARAM` (so ARAM:
+Mayhem counts too).
 
 1. **Any ARAM presence update - `handleEnterAram`:** looks the member up by
    Discord ID. If they've linked a League account (have a `puuid`), they're
    added to their Discord party's Redis hash (`partyStore.addPlayer`) along
    with the server it came from, and the party's watcher is started if it
-   isn't running. If the presence has no party id, the placeholder
-   `MOCK_PARTY_ID` is used.
-2. **Leaving ARAM - `handleLeaveAram`:** removes them from the party. A game
-   already in progress is still tracked to the end.
+   isn't running. The party id comes from the League activity, but Discord
+   only shows it in the lobby, not from champ select on. So each player's
+   party is remembered (`player:<discordId>`, for 3 hours after their last
+   ARAM update): a presence without a party id keeps them in it, and one
+   with a different party id moves them. A player who has never shown a
+   party id (queueing alone, say) gets a party of their own,
+   `solo-<discordId>`.
+2. **Leaving ARAM - `handleLeaveAram`:** removes them from their remembered
+   party. A game already in progress is still tracked to the end. The
+   party stays remembered, because Discord drops the ARAM status after every
+   game and shows it again, without a party id, a few seconds later.
 3. **The party's watcher (`watcher.ts`)** makes one spectator-v5 call every
    30s (`riot.getActiveGame`, through `withRetry`, which backs off on errors
    and honours `Retry-After` on 429s):
    - With no game in progress, it asks about one party member, taking turns.
-     If they're in an ARAM (queue 450), the spectator's `gameId` gives the
+     If they're in an ARAM (queue 450) or ARAM: Mayhem (queue 2400), the
+     spectator's `gameId` gives the
      exact match id. It claims the match (`partyStore.claimMatch`, a
      `match:<id>` key set with `NX`, so a game seen by two parties is only
      handled once) and records it as the party's current game, with the
@@ -171,7 +180,13 @@ mid-game, and may not change at all between back-to-back games.
      Once that 404s, the game is over and it runs `processMatch`
      (`matchResults.ts`):
      - polls match-v5 every 30s until the match is published, giving up
-       after 10 minutes;
+       after 10 minutes. Each match and timeline request retries 429s and
+       5xx errors for up to 2 minutes, honouring `Retry-After`; other errors
+       aren't retried;
+     - for ARAM: Mayhem, match-v5 answers 403: Riot doesn't publish those
+       matches to API keys like ours. It posts a basic message instead
+       (`formatBasicResults`: who played and for roughly how long) and
+       saves nothing;
      - fetches the timeline and runs `analyseMatch` for the party members
        who were in the game;
      - saves each player's stats and stolen pentas
@@ -532,13 +547,19 @@ final version's entry is short. The RC entries before it hold the details.
 - **Game watchers assume one bot process.** Running two would start two
   watchers per party. The match claim still stops a game being saved twice,
   but each process would spend Riot calls on it.
-- **A game that fails to process is dropped.** If match-v5 errors (rather
-  than 404s) or saving fails, the watcher logs it and moves on.
+- **A game that fails to process is dropped.** If match-v5 still errors
+  after its retries (or gives a 403 for anything but Mayhem), or saving
+  fails, the watcher logs it and moves on.
+- **No stats for ARAM: Mayhem.** Riot's match-v5 refuses those matches
+  (403), and leaves them out of match-id lists too. Games are still asked
+  for first, so full results will start working if Riot opens them up.
 - **Not yet checked against a live spectator response:** the watcher relies
   on spectator-v5 returning `gameQueueConfigId` and each participant's
   `puuid`. If participants lack a `puuid`, only the member who was asked
   about is tracked for that game.
-- Players without a Discord party id all share `MOCK_PARTY_ID`.
+- Players without a Discord party id are each watched as a party of one.
+  If two of them are in the same game, only the first watcher to see it
+  tracks it (`claimMatch`), so the results cover just that player.
 - `!history` sums the K/D/A of `participants[0]` in each match rather than
   the requested player's participant.
 - `!leaderboard` shows hard-coded sample data; there's no leaderboard query

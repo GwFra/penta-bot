@@ -44,7 +44,8 @@ export const partyHash = (...puuids: string[]): PartyHash => ({
 // memory apart from the real Riot client over the stubbed fetch:
 // - a party store behaving like the Redis one: `party` is the hash for
 //   every party id, and addPlayer / removePlayer change it; claimMatch says
-//   yes once per match (SET NX); current games and the watched set are kept;
+//   yes once per match (SET NX); current games, each player's remembered
+//   party and the watched set are kept;
 // - a users table holding everyone in the party plus `trackedUsers`
 //   (discordId -> puuid) - only linked users ever get into a party;
 // - mocks for saving stats, posting results and starting a watcher.
@@ -55,6 +56,7 @@ export function trackingDeps(
   const claimed = new Set<string>();
   const currentGames = new Map<string, CurrentGame>();
   const watching = new Set<string>();
+  const playerParties = new Map<string, string>(); // discordId -> partyId
   const parties: PartyStore = {
     addPlayer: vi.fn(
       async (
@@ -76,6 +78,12 @@ export function trackingDeps(
       return wasInParty;
     }),
     getParty: vi.fn(async (_partyId: string) => parseParty({ ...party })),
+    getPlayerParty: vi.fn(async (discordId: string) =>
+      playerParties.get(discordId),
+    ),
+    setPlayerParty: vi.fn(async (discordId: string, partyId: string) => {
+      playerParties.set(discordId, partyId);
+    }),
     claimMatch: vi.fn(async (matchId: string) => {
       if (claimed.has(matchId)) return false;
       claimed.add(matchId);
