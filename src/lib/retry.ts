@@ -1,6 +1,6 @@
 import { HttpError } from "./http.ts";
 
-const sleep = (ms: number): Promise<void> =>
+export const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
 interface RetryOptions {
@@ -51,5 +51,27 @@ export async function withRetry<T>(
       await sleep(nextDelay);
       delay = nextDelay * 2;
     }
+  }
+}
+
+interface PollOptions {
+  intervalMs: number;
+  maxDurationMs: number;
+}
+
+// Calls check every intervalMs until it returns a value (anything but
+// undefined) and returns that value. Gives up and returns undefined once
+// another wait would pass maxDurationMs. Errors from check are not caught -
+// wrap it in withRetry to ride out transient failures.
+export async function pollUntil<T>(
+  check: () => Promise<T | undefined>,
+  { intervalMs, maxDurationMs }: PollOptions,
+): Promise<T | undefined> {
+  const start = Date.now();
+  while (true) {
+    const result = await check();
+    if (result !== undefined) return result;
+    if (Date.now() - start + intervalMs > maxDurationMs) return undefined;
+    await sleep(intervalMs);
   }
 }

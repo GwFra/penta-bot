@@ -1,4 +1,4 @@
-// Named end-of-game scenarios for obtainResultsForMatch / handleGameEnd.
+// Named end-of-game scenarios for analyseMatch and the game watcher.
 //
 // Lineup used throughout (team 100 = participants 1-5, team 200 = 6-10):
 //   alice = p1, bob = p2, carol = p3  (all team 100)

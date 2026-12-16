@@ -20,6 +20,7 @@ src/
 ├── bot/                        -> everything Discord-specific
 │   ├── client.ts               -> discord.js Client + gateway intents
 │   ├── types.ts                -> Command and BotContext (the deps every handler gets)
+│   ├── announce.ts             -> posts game results in a server's system channel
 │   ├── commands/
 │   │   ├── index.ts            -> command registry - add new commands here
 │   │   ├── ping.ts             -> !ping
@@ -27,15 +28,18 @@ src/
 │   │   └── leaderboard.ts      -> !leaderboard
 │   └── events/
 │       ├── index.ts            -> registers all handlers on the client
-│       ├── ready.ts            -> logs the bot's tag once connected
+│       ├── ready.ts            -> logs the bot's tag once connected, resumes game watchers
 │       ├── messageCreate.ts    -> dispatches !-prefixed messages to commands
-│       └── presenceUpdate.ts   -> detects ARAM start/end, hands off to features/games
+│       └── presenceUpdate.ts   -> detects ARAM presence, hands off to features/games
 ├── features/                   -> the bot's actual behaviour, grouped by feature
 │   ├── games/
-│   │   ├── tracking.ts         -> handleGameStart / handleGameEnd
-│   │   └── partyStore.ts       -> Redis party hashes (who's in which lobby)
+│   │   ├── tracking.ts         -> handleEnterAram / handleLeaveAram: presence -> party membership
+│   │   ├── watcher.ts          -> one spectator-API watcher per party: finds each game and when it ends
+│   │   ├── matchResults.ts     -> processMatch: wait for match-v5, analyse, save, post
+│   │   └── partyStore.ts       -> Redis: party hashes, current games, watched parties, match claims
 │   ├── pentas/
 │   │   ├── analysis.ts         -> pure: (match, timeline, tracked) -> penta/steal/snowball stats
+│   │   ├── resultsMessage.ts   -> pure: analysis results -> the Discord results message
 │   │   └── statsRepo.ts        -> match_stats / stolen_pentas reads and writes
 │   └── accounts/
 │       ├── accountLink.ts      -> Discord connection -> Riot PUUID -> users row
@@ -78,7 +82,8 @@ web/                            -> the public website: React + Tailwind + shadcn
     └── index.css               -> Tailwind + theme colours
 
 scripts/                        -> one-off dev scripts (Riot/Redis examples, migrate)
-drizzle.config.ts               -> drizzle-kit config for `npm run db:push`
+drizzle/                        -> generated SQL migrations (`npm run db:generate`) - don't edit by hand
+drizzle.config.ts               -> drizzle-kit config for `db:generate` / `db:push`
 tsconfig.json                   -> type-checks everything (src, test, scripts)
 tsconfig.build.json             -> compiles src/ only into dist/
 vitest.config.ts                -> test runner config (setup file, coverage)
@@ -116,7 +121,7 @@ index.ts ──▶ bot/ ──▶ features/ ──▶ riot/, infra/, lib/
 | A chat command                            | `src/bot/commands/<name>.ts` (default-export a `Command`), then list it in `src/bot/commands/index.ts` |
 | A Discord event handler                   | `src/bot/events/<event>.ts`, registered from `src/bot/events/index.ts`                                 |
 | A Riot endpoint                           | a method on `createRiotClient` in `src/riot/client.ts` (+ types in `types.ts`)                         |
-| A table                                   | `src/infra/db/schema.ts`, then `npm run db:push`                                                       |
+| A table or column                         | `src/infra/db/schema.ts`, then `npm run db:generate` and commit the new file in `drizzle/`             |
 | Queries for a feature                     | a `*Repo.ts` in that feature's folder, created from `db` in `index.ts`                                 |
 | A shared dependency for handlers/commands | `BotContext` in `src/bot/types.ts`, built in `src/index.ts`                                            |
 | An environment variable                   | `Config` / `loadConfig()` in `src/config.ts` and `.env.sample`                                         |
@@ -127,33 +132,62 @@ index.ts ──▶ bot/ ──▶ features/ ──▶ riot/, infra/, lib/
 
 1. `loadConfig()` reads and validates the environment, and `createLogger()`
    sets up logging.
-2. Creates the Riot client, database, Redis client, repos and party store,
-   and bundles them into a `BotContext`.
-3. Creates the Discord client and registers the `ready`, `messageCreate` and
-   `presenceUpdate` handlers.
+2. Creates the Discord client, then the Riot client, database, Redis client,
+   repos, party store, results announcer and game watchers, and bundles them
+   into a `BotContext`.
+3. Registers the `ready`, `messageCreate` and `presenceUpdate` handlers.
+   Once ready, it resumes watching any parties that were mid-session when
+   the bot last stopped.
 4. Starts the OAuth web server on `PORT` (default `3000`) and logs in.
 
-### Automatic game tracking (`src/features/games/tracking.ts`)
+### Automatic game tracking (`src/features/games/`)
 
-Players don't run a command to be tracked; the bot reacts to Discord Rich
-Presence. `bot/events/presenceUpdate.ts` treats a presence as "in ARAM" when
-it has a `League of Legends` activity whose `details` is `ARAM`.
+Players don't run a command to be tracked. Discord Rich Presence says who
+is playing ARAM and with which Discord party; Riot's spectator API decides
+when each game starts and ends. Presence alone can't: it drops out
+mid-game, and may not change at all between back-to-back games.
 
-1. **Entering ARAM - `handleGameStart`:** looks the member up by Discord ID.
-   If they've linked a League account (have a `puuid`), they're added to
-   their Discord party's Redis hash (`partyStore.addPlayer`) as
-   `discordId -> puuid` along with an `updatedAt` timestamp. If the presence
-   has no party id, the placeholder `MOCK_PARTY_ID` is used.
-2. **Leaving ARAM - `handleGameEnd`:** reads the party hash, then uses the
-   first player's PUUID to:
-   - poll spectator-v5 (`riot.isInGame`) via `withRetry`, which backs off on
-     errors and honours `Retry-After` on 429s;
-   - fetch their latest ARAM match id from match-v5;
-   - fetch that match's timeline and data, and run `analyseMatch` for every
-     PUUID in the party.
+`bot/events/presenceUpdate.ts` treats a presence as "in ARAM" when it has a
+`League of Legends` activity whose `details` is `ARAM`.
 
-   The results are returned but not yet saved or posted to Discord (see
-   [Known gaps](#known-gaps--in-progress)).
+1. **Any ARAM presence update - `handleEnterAram`:** looks the member up by
+   Discord ID. If they've linked a League account (have a `puuid`), they're
+   added to their Discord party's Redis hash (`partyStore.addPlayer`) along
+   with the server it came from, and the party's watcher is started if it
+   isn't running. If the presence has no party id, the placeholder
+   `MOCK_PARTY_ID` is used.
+2. **Leaving ARAM - `handleLeaveAram`:** removes them from the party. A game
+   already in progress is still tracked to the end.
+3. **The party's watcher (`watcher.ts`)** makes one spectator-v5 call every
+   30s (`riot.getActiveGame`, through `withRetry`, which backs off on errors
+   and honours `Retry-After` on 429s):
+   - With no game in progress, it asks about one party member, taking turns.
+     If they're in an ARAM (queue 450), the spectator's `gameId` gives the
+     exact match id. It claims the match (`partyStore.claimMatch`, a
+     `match:<id>` key set with `NX`, so a game seen by two parties is only
+     handled once) and records it as the party's current game, with the
+     party members who are in it.
+   - With a game in progress, it asks about one of that game's players.
+     Once that 404s, the game is over and it runs `processMatch`
+     (`matchResults.ts`):
+     - polls match-v5 every 30s until the match is published, giving up
+       after 10 minutes;
+     - fetches the timeline and runs `analyseMatch` for the party members
+       who were in the game;
+     - saves each player's stats and stolen pentas
+       (`statsRepo.saveMatchStats`);
+     - posts a summary (`formatMatchResults`) in the server's system channel
+       (`bot/announce.ts`). Players are shown as mentions without pinging
+       anyone. If the server has no system channel, the post is skipped and
+       a warning logged.
+   - It stops when the party is empty with no game in progress, or after an
+     hour without a live game. The next ARAM presence update starts it
+     again.
+
+   The parties being watched and their current games are kept in Redis, so
+   after a restart the `ready` handler resumes each watcher where it left
+   off. The watchers themselves are held in memory, one per party, so this
+   assumes a single bot process.
 
 ### Penta analysis (`src/features/pentas/analysis.ts`)
 
@@ -215,9 +249,16 @@ working directory, so run the bot from the repo root.
 - `stolen_pentas` - a penta stolen from one tracked user by another, with
   the in-game timestamp.
 
-**Redis, via ioredis** (`src/features/games/partyStore.ts`): one hash per
-Discord party id, `{ [discordId]: puuid, ..., updatedAt }`, used to know
-who was in a game once it ends.
+**Redis, via ioredis** (`src/features/games/partyStore.ts`):
+
+- `<partyId>` - hash of who's in a Discord party's ARAM session:
+  `{ [discordId]: puuid, ..., updatedAt, guildId }`.
+- `game:<partyId>` - the party's game in progress, as JSON
+  `{ matchId, puuids, guildId }` (expires after 24h).
+- `watching-parties` - set of party ids with a watcher running, used to
+  resume them after a restart.
+- `match:<id>` - claim that a match is being handled (expires after 24h),
+  so it's only saved and posted once.
 
 ### Riot API (`src/riot/client.ts`)
 
@@ -253,11 +294,17 @@ Copy `.env.sample` to `.env` and fill in:
 The bot needs the **Presence**, **Server Members** and **Message Content**
 privileged intents enabled in the Discord developer portal.
 
-Push the schema to your database:
+Apply the migrations in `drizzle/` to your database:
 
 ```bash
-npm run db:push
+npm run db:migrate
 ```
+
+After changing `src/infra/db/schema.ts`, run `npm run db:generate` to write
+a new migration, review the SQL, commit it, then `npm run db:migrate`.
+`db:push` still exists for throwaway databases, but a database set up with
+it has no migration history: `db:migrate` then fails with "already exists".
+For a dev database, drop the tables and run `db:migrate` instead.
 
 ### Run
 
@@ -369,17 +416,30 @@ npm run dev
 ```
 
 Every tracking event carries the `partyId`, so in Seq a filter like
-`partyId = 'abc'` shows one game's whole story in order: players joining the
-lobby, the game ending, each spectator check and retry, the match id lookup
-(with the `startTime` it used) and the analysis results. Click an event to
-see all of its properties.
+`partyId = 'abc'` shows one session's whole story in order: players
+joining and leaving the party, the watcher starting, each game it finds,
+spectator retries, each game ending, and the analysis results. Filter on
+`matchId` for a single game's processing. Click an event to see all of its
+properties.
+
+A few properties are there to check assumptions against real data:
+
+- `leagueDetails` / `leagueState` / `leaguePartyId` on "Presence update" -
+  what League's Discord presence shows in the lobby, in game and between
+  games.
+- `gameQueueConfigId`, `participantCount` and `participantsWithPuuid` on
+  "Party ... is in game ..." - whether spectator-v5 returns what the
+  watcher relies on (`participantsWithPuuid` should equal
+  `participantCount`).
+- `publishDelayMs` on "Match ... published after ..." - how long match-v5
+  takes, to check the 10-minute wait is long enough.
 
 | Level   | What's logged                                                                   |
 | ------- | ------------------------------------------------------------------------------- |
 | `error` | Failures the bot recovers from (Redis down, `!history` or account link failing) |
-| `warn`  | Failed Riot requests, spectator retries, no match id found                      |
+| `warn`  | Failed Riot requests, spectator retries, a watcher idling out, match not found  |
 | `info`  | Each step of tracking a game, commands run, accounts linked, startup            |
-| `debug` | Every presence update, every Riot request with status and duration              |
+| `debug` | Every presence update, Riot request and watcher poll; each player's saved stats |
 
 Not logged: tokens, the Riot API key (it's sent as a header, never in the
 URL), and full Riot response bodies (timelines run to megabytes). Logs do
@@ -469,12 +529,15 @@ final version's entry is short. The RC entries before it hold the details.
 
 ## Known gaps / in progress
 
-- **Results aren't saved or posted.** `handleGameEnd` computes stats, but
-  `saveMatchStats` is commented out and nothing replies in Discord.
-- **Game-end polling:** `withRetry` only retries on errors, so a game that's
-  still live doesn't wait. The `startTime` filter is also dropped because
-  `updatedAt` is stored as an ISO string. An empty party hash sends
-  `"undefined"` to Riot.
+- **Game watchers assume one bot process.** Running two would start two
+  watchers per party. The match claim still stops a game being saved twice,
+  but each process would spend Riot calls on it.
+- **A game that fails to process is dropped.** If match-v5 errors (rather
+  than 404s) or saving fails, the watcher logs it and moves on.
+- **Not yet checked against a live spectator response:** the watcher relies
+  on spectator-v5 returning `gameQueueConfigId` and each participant's
+  `puuid`. If participants lack a `puuid`, only the member who was asked
+  about is tracked for that game.
 - Players without a Discord party id all share `MOCK_PARTY_ID`.
 - `!history` sums the K/D/A of `participants[0]` in each match rather than
   the requested player's participant.
@@ -482,5 +545,3 @@ final version's entry is short. The RC entries before it hold the details.
   yet.
 - Commands use the `!` prefix, which needs the privileged Message Content
   intent; slash commands would remove that need.
-- `scripts/migrate.ts` expects a `schema.sql` that isn't in the repo; use
-  `npm run db:push`.

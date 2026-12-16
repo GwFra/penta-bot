@@ -1,9 +1,9 @@
 // Runs the Riot-format timeline fixtures - the real EUW1_7228304229
 // (example.ts) and the shorter pentaAchieved.ts / pentaStolen.ts - through
 // the same checks as the synthetic scenarios: analyseMatch on its own, then
-// handleGameEnd end to end.
+// a party's game watcher end to end.
 import { analyseMatch } from "../../src/features/pentas/analysis.ts";
-import { handleGameEnd } from "../../src/features/games/tracking.ts";
+import { createGameWatchers } from "../../src/features/games/watcher.ts";
 import {
   exampleMatch,
   exampleScenarios,
@@ -15,12 +15,13 @@ import {
   pentaStolen,
 } from "../fixtures/pentaScenarios.ts";
 import {
-  emptyPresence,
   fakeRiot,
-  presenceWithParty,
+  partyHash,
   routesFor,
+  runUntilSettled,
   stubFetch,
   trackingDeps,
+  useFakeClock,
 } from "../helpers.ts";
 
 const multiKillsOf = (match: typeof exampleMatch) =>
@@ -82,21 +83,17 @@ describe("analyseMatch - real timeline", () => {
   }
 });
 
-describe("handleGameEnd - real timeline", () => {
+describe("watching a party - real timeline", () => {
   for (const scenario of timelineScenarios) {
     const test = scenario.knownBug ? it.fails : it;
     test(scenario.name, async () => {
-      const { deps } = trackingDeps({
-        ...Object.fromEntries(
-          scenario.trackedPuuids.map((p, i) => [`discord-${i}`, p]),
-        ),
-        updatedAt: "2024-12-15T00:21:00.000Z",
-      });
+      useFakeClock();
+      const { deps } = trackingDeps(partyHash(...scenario.trackedPuuids));
       stubFetch(fakeRiot(routesFor(scenario)));
 
       await expect(
-        handleGameEnd(presenceWithParty("party-real"), emptyPresence, deps),
-      ).resolves.toEqual(scenario.expected);
+        runUntilSettled(createGameWatchers(deps).watch("party-real")),
+      ).resolves.toEqual([scenario.expected]);
     });
   }
 });

@@ -3,7 +3,11 @@ import { createPartyStore } from "../../src/features/games/partyStore.ts";
 describe("partyStore", () => {
   const fakeRedis = () => ({
     hset: vi.fn(async () => 1),
-    hgetall: vi.fn(async () => ({ "discord-1": "puuid-1" })),
+    hgetall: vi.fn(async () => ({
+      "discord-1": "puuid-1",
+      updatedAt: "2026-10-02T18:00:00.000Z",
+      guildId: "guild-1",
+    })),
   });
 
   it("adds a player as discordId -> puuid and stamps updatedAt", async () => {
@@ -22,12 +26,16 @@ describe("partyStore", () => {
     });
   });
 
-  it("reads the whole party hash", async () => {
+  it("reads the party hash, splitting members from its own fields", async () => {
     const redis = fakeRedis();
 
     await expect(
       createPartyStore(redis as never).getParty("party-1"),
-    ).resolves.toEqual({ "discord-1": "puuid-1" });
+    ).resolves.toEqual({
+      members: { "discord-1": "puuid-1" },
+      updatedAt: "2026-10-02T18:00:00.000Z",
+      guildId: "guild-1",
+    });
     expect(redis.hgetall).toHaveBeenCalledWith("party-1");
   });
 });

@@ -3,6 +3,8 @@ import type { RiotClient } from "../riot/client.ts";
 import type { UserRepo } from "../features/accounts/userRepo.ts";
 import type { StatsRepo } from "../features/pentas/statsRepo.ts";
 import type { PartyStore } from "../features/games/partyStore.ts";
+import type { Announce } from "../features/games/matchResults.ts";
+import type { GameWatchers } from "../features/games/watcher.ts";
 import type { Logger } from "../lib/logger.ts";
 
 // Everything commands and event handlers need, created once in index.ts.
@@ -11,6 +13,10 @@ export interface BotContext {
   users: UserRepo;
   stats: StatsRepo;
   parties: PartyStore;
+  // Posts in a server's results channel.
+  announce: Announce;
+  // One spectator-API watcher per Discord party in an ARAM session.
+  watchers: GameWatchers;
   logger: Logger;
 }
 
