@@ -483,11 +483,6 @@ final version's entry is short. The RC entries before it hold the details.
 
 ## Known gaps / in progress
 
-- **Stolen-penta detection over-reports** (pinned by known-bug tests): the
-  quad player's own 5th kill counts as stealing from themselves; enemy
-  players' kills count as steals; every kill in the window is recorded
-  rather than just the first; and a party member missing from the match
-  throws.
 - **Game-end polling:** `withRetry` only retries on errors, so a game that's
   still live doesn't wait. The `startTime` filter is also dropped because
   `updatedAt` is stored as an ISO string. An empty party hash sends

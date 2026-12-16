@@ -33,9 +33,6 @@ export const exampleScenarios: Scenario[] = [
     description:
       "p8's quad. p8 takes the next kill themselves (251.782s) before p6's " +
       "kill at 258.829s, so nothing was stolen.",
-    knownBug:
-      "p8's own kill is recorded as p8 stealing from themselves, and p6's " +
-      "later kill is recorded as a second steal.",
     tracked: [6, 7, 8, 9, 10],
   }),
   example.scenario({
@@ -43,9 +40,6 @@ export const exampleScenarios: Scenario[] = [
     description:
       "Both teams are in the Discord. Only p3 -> p2 is a real steal; the " +
       "enemy kills in each window must be ignored.",
-    knownBug:
-      "No team check and no self-exclusion: p8 gets 3 steal rows (p2, " +
-      "themselves, p6) and p2 gets 3 (p8, p3, p6).",
     tracked: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     steals: { 2: [P3_STEALS_FROM_P2] },
   }),
@@ -54,9 +48,6 @@ export const exampleScenarios: Scenario[] = [
     description:
       "Each kills the other inside the other's steal window - neither is " +
       "a teammate, so neither is a steal.",
-    knownBug:
-      "p8 killing p2 at 648.696s is recorded as stealing p2's penta (and " +
-      "vice versa), plus p8's self-steal.",
     tracked: [2, 8],
   }),
 ];
