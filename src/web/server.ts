@@ -1,3 +1,4 @@
+import { PermissionFlagsBits } from "discord.js";
 import express from "express";
 import { successPage, errorPage } from "./pages.ts";
 import type {
@@ -36,6 +37,23 @@ interface DiscordUser {
   discriminator: string;
   global_name?: string | null;
   avatar?: string | null;
+}
+
+// What the bot asks for when it's added to a server: enough to read
+// commands and reply to them.
+const BOT_PERMISSIONS =
+  PermissionFlagsBits.ViewChannel |
+  PermissionFlagsBits.SendMessages |
+  PermissionFlagsBits.ReadMessageHistory;
+
+// The "Add to Discord" link on the website.
+export function inviteUrl(clientId: string): string {
+  const params = new URLSearchParams({
+    client_id: clientId,
+    scope: "bot",
+    permissions: BOT_PERMISSIONS.toString(),
+  });
+  return `https://discord.com/oauth2/authorize?${params}`;
 }
 
 function createAuthRouter({
@@ -134,8 +152,15 @@ function createAuthRouter({
 export function startWebServer({ port, ...options }: WebServerOptions): void {
   const app = express();
   app.use(createAuthRouter(options));
-  // Relative to the working directory - run the bot from the repo root.
+  app.get("/invite", (req, res) =>
+    res.redirect(inviteUrl(options.oauth.clientId)),
+  );
+  // Paths below are relative to the working directory - run the bot from
+  // the repo root.
   app.use("/assets", express.static("src/web/assets"));
+  // The website, built by `npm run build:web`. `extensions` serves
+  // privacy.html at /privacy.
+  app.use(express.static("web/dist", { extensions: ["html"] }));
   app.listen(port, () =>
     options.logger.info("Auth server listening on port {port}", { port }),
   );
