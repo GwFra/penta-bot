@@ -1,4 +1,4 @@
-import { toMatchId } from "../../src/riot/client.ts";
+import { isAramQueue, queueName, toMatchId } from "../../src/riot/client.ts";
 import { HttpError } from "../../src/lib/http.ts";
 import { TEST_API_KEY, jsonResponse, stubFetch, testRiot } from "../helpers.ts";
 
@@ -33,18 +33,53 @@ describe("Riot client", () => {
     );
   });
 
-  it("getMatchIds defaults to the last 10 ARAMs", async () => {
-    const { url } = await requestFor((riot) => riot.getMatchIds("puuid-alice"));
-    expect(url).toBe(
-      `${EUROPE}/lol/match/v5/matches/by-puuid/puuid-alice/ids?start=0&count=10&queue=450`,
-    );
+  describe("getMatchIds", () => {
+    // Answers each queue's request with its own ids.
+    const byQueue = (ids: Record<string, string[]>) =>
+      stubFetch(async (input) =>
+        jsonResponse(ids[new URL(String(input)).searchParams.get("queue")!]),
+      );
+
+    it("asks for the last 10 of each ARAM queue", async () => {
+      const fetchMock = byQueue({ 450: [], 2400: [] });
+      await testRiot().getMatchIds("puuid-alice");
+      expect(fetchMock.mock.calls.map(([u]) => String(u)).sort()).toEqual([
+        `${EUROPE}/lol/match/v5/matches/by-puuid/puuid-alice/ids?start=0&count=10&queue=2400`,
+        `${EUROPE}/lol/match/v5/matches/by-puuid/puuid-alice/ids?start=0&count=10&queue=450`,
+      ]);
+    });
+
+    it("adds startTime when given", async () => {
+      const fetchMock = byQueue({ 450: [], 2400: [] });
+      await testRiot().getMatchIds("puuid-alice", 1, 1790964000);
+      for (const [url] of fetchMock.mock.calls) {
+        expect(String(url)).toMatch(
+          /&count=1&queue=(450|2400)&startTime=1790964000$/,
+        );
+      }
+    });
+
+    it("merges the queues newest first and keeps `count` of them", async () => {
+      byQueue({
+        450: ["EUW1_7000000009", "EUW1_7000000003"],
+        2400: ["EUW1_7000000012", "EUW1_7000000005"],
+      });
+      await expect(testRiot().getMatchIds("puuid-alice", 3)).resolves.toEqual([
+        "EUW1_7000000012",
+        "EUW1_7000000009",
+        "EUW1_7000000005",
+      ]);
+    });
   });
 
-  it("getMatchIds adds startTime when given", async () => {
-    const { url } = await requestFor((riot) =>
-      riot.getMatchIds("puuid-alice", 1, 1790964000),
-    );
-    expect(url).toMatch(/&count=1&queue=450&startTime=1790964000$/);
+  it.each([
+    [450, true, "ARAM"],
+    [2400, true, "ARAM: Mayhem"],
+    [420, false, "ARAM"],
+    [undefined, false, "ARAM"],
+  ])("queue %s: isAramQueue %s, named %s", (queue, isAram, name) => {
+    expect(isAramQueue(queue)).toBe(isAram);
+    expect(queueName(queue)).toBe(name);
   });
 
   it("getMatch and getTimeline hit match-v5", async () => {

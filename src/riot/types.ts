@@ -6,10 +6,12 @@ export interface RiotAccount {
 }
 
 // spectator-v5 active game. gameQueueConfigId is the queue (450 = ARAM,
-// 0 = custom); gameId becomes the match-v5 id via toMatchId.
+// 2400 = ARAM: Mayhem, 0 = custom); gameId becomes the match-v5 id via toMatchId.
 export interface ActiveGame {
   gameId: number;
   gameQueueConfigId: number;
+  // Epoch ms; 0 while the game is still loading.
+  gameStartTime?: number;
   participants: ActiveGameParticipant[];
   [key: string]: unknown;
 }
@@ -46,6 +48,8 @@ export interface RiotParticipant {
 
 export interface RiotMatch {
   info: {
+    // Same ids as the spectator API's gameQueueConfigId.
+    queueId?: number;
     participants: RiotParticipant[];
     [key: string]: unknown;
   };

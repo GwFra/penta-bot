@@ -8,7 +8,29 @@ import type {
 } from "./types.ts";
 
 const MATCHES_V5 = "/lol/match/v5/matches";
+// Queue ids from https://static.developer.riotgames.com/docs/lol/queues.json.
+// Both are played on Howling Abyss with gameMode "ARAM", so the queue is the
+// only way to tell them apart.
 export const ARAM_QUEUE = 450;
+export const ARAM_MAYHEM_QUEUE = 2400;
+
+// The queues the bot tracks, with the name used in messages.
+export const ARAM_QUEUES: ReadonlyMap<number, string> = new Map([
+  [ARAM_QUEUE, "ARAM"],
+  [ARAM_MAYHEM_QUEUE, "ARAM: Mayhem"],
+]);
+
+export const isAramQueue = (queueId: number | undefined): boolean =>
+  queueId !== undefined && ARAM_QUEUES.has(queueId);
+
+// "ARAM" or "ARAM: Mayhem"; plain "ARAM" for an unknown or missing queue.
+export const queueName = (queueId: number | undefined): string =>
+  (queueId !== undefined && ARAM_QUEUES.get(queueId)) || "ARAM";
+
+// Match-v5 ids end in the numeric gameId, which grows over time, so sorting
+// on it puts the newest match first.
+const gameIdOf = (matchId: string): number =>
+  Number(matchId.slice(matchId.lastIndexOf("_") + 1));
 
 // Spectator-v5 is routed by platform (euw1) rather than region (europe),
 // unlike the account/match APIs - defaults to EUW to match those.
@@ -63,11 +85,26 @@ export function createRiotClient({
         `${regionalBaseUrl}/riot/account/v1/accounts/by-riot-id/${gameName}/${tagLine}`,
       ),
 
-    // Most recent ARAM match ids, newest first. startTime is epoch seconds.
-    getMatchIds: (puuid: string, count = 10, startTime?: number) =>
-      get<string[]>(
-        `${regionalBaseUrl}${MATCHES_V5}/by-puuid/${puuid}/ids?start=0&count=${count}&queue=${ARAM_QUEUE}${startTime ? `&startTime=${startTime}` : ""}`,
-      ),
+    // Most recent match ids across the ARAM queues, newest first. startTime
+    // is epoch seconds. Match-v5 filters on one queue per request, so this
+    // asks once per queue and keeps the newest `count` of the lot.
+    async getMatchIds(
+      puuid: string,
+      count = 10,
+      startTime?: number,
+    ): Promise<string[]> {
+      const perQueue = await Promise.all(
+        [...ARAM_QUEUES.keys()].map((queue) =>
+          get<string[]>(
+            `${regionalBaseUrl}${MATCHES_V5}/by-puuid/${puuid}/ids?start=0&count=${count}&queue=${queue}${startTime ? `&startTime=${startTime}` : ""}`,
+          ),
+        ),
+      );
+      return perQueue
+        .flat()
+        .sort((a, b) => gameIdOf(b) - gameIdOf(a))
+        .slice(0, count);
+    },
 
     getMatch: (matchId: string) =>
       get<RiotMatch>(`${regionalBaseUrl}${MATCHES_V5}/${matchId}`),

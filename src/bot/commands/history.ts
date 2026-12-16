@@ -48,7 +48,7 @@ const history: Command = {
         },
       );
       await reply.edit(
-        `Match Results (ARAM): ${combinedResults.kills}/${combinedResults.deaths}/${combinedResults.assists}`,
+        `Match Results (ARAM & ARAM: Mayhem): ${combinedResults.kills}/${combinedResults.deaths}/${combinedResults.assists}`,
       );
     } catch (err) {
       logger.error("Failed to fetch match history for {discordId}", {

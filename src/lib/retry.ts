@@ -8,6 +8,9 @@ interface RetryOptions {
   maxDurationMs?: number;
   // Called after a failed attempt, before waiting delayMs to try again.
   onRetry?: (err: unknown, delayMs: number, attempt: number) => void;
+  // Errors it returns false for are thrown straight away. Default: retry
+  // everything.
+  retryIf?: (err: unknown) => boolean;
 }
 
 const RATE_LIMIT_STATUS = 429;
@@ -25,6 +28,7 @@ export async function withRetry<T>(
     initialDelayMs = 5000,
     maxDurationMs = 5 * 60 * 1000,
     onRetry,
+    retryIf = () => true,
   }: RetryOptions = {},
 ): Promise<T> {
   const start = Date.now();
@@ -36,6 +40,7 @@ export async function withRetry<T>(
     try {
       return await fn();
     } catch (err) {
+      if (!retryIf(err)) throw err;
       let nextDelay = delay;
       if (err instanceof HttpError && err.status === RATE_LIMIT_STATUS) {
         nextDelay = Math.max(

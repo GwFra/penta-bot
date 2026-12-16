@@ -16,7 +16,7 @@
 //
 // One watcher per party, held in memory: this assumes a single bot process.
 import { sleep, withRetry } from "../../lib/retry.ts";
-import { ARAM_QUEUE, toMatchId } from "../../riot/client.ts";
+import { isAramQueue, toMatchId } from "../../riot/client.ts";
 import type { ActiveGame } from "../../riot/types.ts";
 import type { MatchResultSummary } from "../pentas/analysis.ts";
 import { processMatch, type MatchDeps } from "./matchResults.ts";
@@ -149,12 +149,7 @@ async function watchParty(
             // rather than retried forever.
             await parties.clearCurrentGame(partyId);
             try {
-              const results = await processMatch(
-                game.matchId,
-                game.puuids,
-                game.guildId,
-                deps,
-              );
+              const results = await processMatch(game, deps);
               if (results) processed.push(results);
             } catch (err) {
               log.error("Failed to process match {matchId}, dropping it", {
@@ -167,7 +162,7 @@ async function watchParty(
         } else {
           const puuid = puuids[turn++ % puuids.length];
           const active = await spectate(puuid);
-          if (active?.gameQueueConfigId === ARAM_QUEUE) {
+          if (active && isAramQueue(active.gameQueueConfigId)) {
             lastActiveAt = Date.now();
             const matchId = toMatchId(active.gameId);
             // The member we asked about is in it, whatever the participant
@@ -187,6 +182,10 @@ async function watchParty(
                 matchId,
                 puuids: inGame,
                 guildId: party.guildId,
+                queueId: active.gameQueueConfigId,
+                // 0 while the game is loading; when we first saw it is
+                // within a poll interval of that.
+                startedAt: active.gameStartTime || Date.now(),
               });
               log.info("Party {partyId} is in game {matchId}", {
                 matchId,

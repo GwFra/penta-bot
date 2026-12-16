@@ -2,11 +2,14 @@ import type { Presence } from "discord.js";
 import {
   handleEnterAram,
   handleLeaveAram,
-  MOCK_PARTY_ID,
+  isInAram,
 } from "../../src/features/games/tracking.ts";
 import { processMatch } from "../../src/features/games/matchResults.ts";
 import { createGameWatchers } from "../../src/features/games/watcher.ts";
-import type { PartyHash } from "../../src/features/games/partyStore.ts";
+import type {
+  CurrentGame,
+  PartyHash,
+} from "../../src/features/games/partyStore.ts";
 import { PUUID } from "../fixtures/riot.ts";
 import { scenarios, stolenPenta } from "../fixtures/scenarios.ts";
 import {
@@ -113,6 +116,39 @@ describe("watching a party", () => {
     expect(urlsMatching(`/matches/${stolenPenta.matchId}`)).toHaveLength(2);
   });
 
+  it("tracks an ARAM: Mayhem game and names the mode in the results", async () => {
+    withParty(partyHash(PUUID.alice));
+    const mayhem = { ...activeGameFor(stolenPenta), gameQueueConfigId: 2400 };
+    useRiot({
+      ...routesFor(stolenPenta),
+      spectator: [jsonResponse(mayhem), notFound()],
+      match: jsonResponse({
+        ...stolenPenta.match,
+        info: { ...stolenPenta.match.info, queueId: 2400 },
+      }),
+    });
+
+    await runUntilSettled(watchParty());
+
+    expect(urlsMatching(`/matches/${stolenPenta.matchId}`)).toHaveLength(2);
+    const [, content] = tracking.announce.mock.calls[0];
+    expect(content).toMatch(/^\*\*ARAM: Mayhem results\*\*/);
+  });
+
+  it("ignores games in other queues", async () => {
+    withParty(partyHash(PUUID.alice));
+    const ranked = { ...activeGameFor(stolenPenta), gameQueueConfigId: 420 };
+    useRiot({
+      ...routesFor(stolenPenta),
+      spectator: [jsonResponse(ranked), notFound()],
+    });
+
+    await runUntilSettled(watchParty());
+
+    expect(urlsMatching("/matches/")).toHaveLength(0);
+    expect(tracking.announce).not.toHaveBeenCalled();
+  });
+
   it("does nothing for a party Redis has no players for", async () => {
     withParty({});
     useRiot(routesFor(stolenPenta));
@@ -208,13 +244,20 @@ describe("watching a party - spectator retries", () => {
 });
 
 describe("processMatch", () => {
-  const process = () =>
+  const process = (game: Partial<CurrentGame> = {}) =>
     processMatch(
-      stolenPenta.matchId,
-      stolenPenta.trackedPuuids,
-      undefined,
+      {
+        matchId: stolenPenta.matchId,
+        puuids: stolenPenta.trackedPuuids,
+        ...game,
+      },
       tracking.deps,
     );
+  // Answers with each response in turn, repeating the last.
+  const inTurn = (...responses: (() => Response)[]) => {
+    let call = 0;
+    return () => responses[Math.min(call++, responses.length - 1)]();
+  };
 
   it("gives up when match-v5 hasn't published the match within 10 minutes", async () => {
     useFakeClock();
@@ -233,16 +276,73 @@ describe("processMatch", () => {
     });
 
     await expect(process()).rejects.toMatchObject({ status: 403 });
+    expect(urlsMatching("/matches/")).toHaveLength(1);
   });
 
-  it("surfaces a failed timeline fetch", async () => {
+  it("retries a rate-limited match fetch after Retry-After", async () => {
+    useFakeClock();
     withParty(partyHash(PUUID.alice));
     useRiot({
       ...routesFor(stolenPenta),
-      timeline: jsonResponse({}, 503, "Service Unavailable"),
+      match: inTurn(
+        () =>
+          jsonResponse({}, 429, "Too Many Requests", { "Retry-After": "1" }),
+        () => jsonResponse(stolenPenta.match),
+      ),
     });
 
-    await expect(process()).rejects.toMatchObject({ status: 503 });
+    const processing = process();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(processing).resolves.toEqual(stolenPenta.expected);
+    expect(urlsMatching(`/matches/${stolenPenta.matchId}`)).toHaveLength(3);
+  });
+
+  it("surfaces a timeline fetch that keeps failing", async () => {
+    useFakeClock();
+    withParty(partyHash(PUUID.alice));
+    useRiot({
+      ...routesFor(stolenPenta),
+      timeline: () => jsonResponse({}, 503, "Service Unavailable"),
+    });
+
+    await expect(
+      runUntilSettled(process(), { stepMs: 5_000 }),
+    ).rejects.toMatchObject({ status: 503 });
+    // 0s, 5s, 15s, 35s, 75s - the next wait would pass the 2 minute cap.
+    expect(urlsMatching("/timeline")).toHaveLength(5);
+  });
+
+  it("posts a basic message when Riot won't share a Mayhem match", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-12-16T21:15:00.000Z"),
+    });
+    withParty(partyHash(PUUID.alice, PUUID.bob));
+    useRiot({
+      ...routesFor(stolenPenta),
+      match: jsonResponse({}, 403, "Forbidden"),
+    });
+
+    await expect(
+      process({
+        puuids: [PUUID.alice, PUUID.bob],
+        guildId: "guild-1",
+        queueId: 2400,
+        startedAt: Date.parse("2026-12-16T21:00:55.000Z"),
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(urlsMatching("/timeline")).toHaveLength(0);
+    expect(tracking.saveMatchStats).not.toHaveBeenCalled();
+    expect(tracking.announce).toHaveBeenCalledWith(
+      "guild-1",
+      [
+        `**ARAM: Mayhem** · \`${stolenPenta.matchId}\``,
+        `<@discord-${PUUID.alice}> and <@discord-${PUUID.bob}> played for about 14 min.`,
+        "Riot doesn't share ARAM: Mayhem match data yet, so there are no pentas or stats for this one.",
+      ].join("\n"),
+      { matchId: stolenPenta.matchId },
+    );
   });
 });
 
@@ -250,7 +350,7 @@ describe("handleLeaveAram", () => {
   it.each([
     ["a presence with no party", presenceWithParty(undefined)],
     ["a presence with no activities", emptyPresence],
-  ])("falls back to MOCK_PARTY_ID for %s", async (_, presence) => {
+  ])("uses the player's solo party for %s", async (_, presence) => {
     withParty(partyHash(PUUID.alice));
 
     await handleLeaveAram(
@@ -259,9 +359,75 @@ describe("handleLeaveAram", () => {
     );
 
     expect(tracking.parties.removePlayer).toHaveBeenCalledWith(
-      MOCK_PARTY_ID,
+      `solo-discord-${PUUID.alice}`,
       `discord-${PUUID.alice}`,
     );
+  });
+
+  it("removes the player from their League party", async () => {
+    withParty(partyHash(PUUID.alice));
+
+    await handleLeaveAram(
+      {
+        ...presenceWithParty(PARTY_ID),
+        userId: `discord-${PUUID.alice}`,
+      } as Presence,
+      tracking.deps,
+    );
+
+    expect(tracking.parties.removePlayer).toHaveBeenCalledWith(
+      PARTY_ID,
+      `discord-${PUUID.alice}`,
+    );
+  });
+
+  it("removes the player from their remembered party, and keeps remembering it", async () => {
+    withParty(partyHash(PUUID.alice));
+    await tracking.parties.setPlayerParty(`discord-${PUUID.alice}`, PARTY_ID);
+
+    // Mid-session presences often have no party id.
+    await handleLeaveAram(
+      {
+        ...presenceWithParty(undefined),
+        userId: `discord-${PUUID.alice}`,
+      } as Presence,
+      tracking.deps,
+    );
+
+    expect(tracking.parties.removePlayer).toHaveBeenCalledWith(
+      PARTY_ID,
+      `discord-${PUUID.alice}`,
+    );
+    await expect(
+      tracking.parties.getPlayerParty(`discord-${PUUID.alice}`),
+    ).resolves.toBe(PARTY_ID);
+  });
+});
+
+describe("isInAram", () => {
+  const league = (details: string | null) =>
+    ({
+      activities: [{ name: "League of Legends", details }],
+    }) as unknown as Presence;
+
+  it.each([
+    ["ARAM", true],
+    ["ARAM: Mayhem", true],
+    ["Aram Mayhem", true],
+    ["Summoner's Rift (Ranked)", false],
+    [null, false],
+  ])("League presence with details %j -> %s", (details, expected) => {
+    expect(isInAram(league(details))).toBe(expected);
+  });
+
+  it("ignores other games and empty presences", () => {
+    expect(
+      isInAram({
+        activities: [{ name: "Some Other Game", details: "ARAM" }],
+      } as unknown as Presence),
+    ).toBe(false);
+    expect(isInAram(emptyPresence)).toBe(false);
+    expect(isInAram(null)).toBe(false);
   });
 });
 
@@ -291,17 +457,81 @@ describe("handleEnterAram", () => {
     expect(tracking.watch).toHaveBeenCalledWith(PARTY_ID);
   });
 
-  it("falls back to MOCK_PARTY_ID when the presence has no party", async () => {
+  it("gives a player with no party a solo party of their own", async () => {
     tracking = trackingDeps({}, { [ALICE_DISCORD_ID]: PUUID.alice });
 
     await handleEnterAram(enterLobby(ALICE_DISCORD_ID), tracking.deps);
 
     expect(tracking.parties.addPlayer).toHaveBeenCalledWith(
-      MOCK_PARTY_ID,
+      `solo-${ALICE_DISCORD_ID}`,
       ALICE_DISCORD_ID,
       PUUID.alice,
       undefined,
     );
+    expect(tracking.watch).toHaveBeenCalledWith(`solo-${ALICE_DISCORD_ID}`);
+  });
+
+  it("reads the party from the League activity, not the first one", async () => {
+    tracking = trackingDeps({}, { [ALICE_DISCORD_ID]: PUUID.alice });
+    const league = presenceWithParty(PARTY_ID).activities[0];
+
+    await handleEnterAram(
+      {
+        activities: [{ name: "Spotify", party: { id: "spotify:x" } }, league],
+        userId: ALICE_DISCORD_ID,
+        user: { username: ALICE_DISCORD_ID },
+      } as unknown as Presence,
+      tracking.deps,
+    );
+
+    expect(tracking.parties.addPlayer).toHaveBeenCalledWith(
+      PARTY_ID,
+      ALICE_DISCORD_ID,
+      PUUID.alice,
+      undefined,
+    );
+  });
+
+  it("keeps a player in their party when a later presence has no party id", async () => {
+    tracking = trackingDeps({}, { [ALICE_DISCORD_ID]: PUUID.alice });
+
+    // Lobby (party id shown), then champ select (no party id).
+    await handleEnterAram(
+      enterLobby(ALICE_DISCORD_ID, PARTY_ID),
+      tracking.deps,
+    );
+    await handleEnterAram(enterLobby(ALICE_DISCORD_ID), tracking.deps);
+
+    expect(
+      vi.mocked(tracking.parties.addPlayer).mock.calls.map(([id]) => id),
+    ).toEqual([PARTY_ID, PARTY_ID]);
+    expect(tracking.parties.removePlayer).not.toHaveBeenCalled();
+    expect(tracking.watch).not.toHaveBeenCalledWith(`solo-${ALICE_DISCORD_ID}`);
+  });
+
+  it("moves a player when Discord shows them in a different party", async () => {
+    tracking = trackingDeps({}, { [ALICE_DISCORD_ID]: PUUID.alice });
+
+    // Queued alone first, then joined a friend's lobby.
+    await handleEnterAram(enterLobby(ALICE_DISCORD_ID), tracking.deps);
+    await handleEnterAram(
+      enterLobby(ALICE_DISCORD_ID, PARTY_ID),
+      tracking.deps,
+    );
+
+    expect(tracking.parties.removePlayer).toHaveBeenCalledWith(
+      `solo-${ALICE_DISCORD_ID}`,
+      ALICE_DISCORD_ID,
+    );
+    expect(tracking.parties.addPlayer).toHaveBeenLastCalledWith(
+      PARTY_ID,
+      ALICE_DISCORD_ID,
+      PUUID.alice,
+      undefined,
+    );
+    await expect(
+      tracking.parties.getPlayerParty(ALICE_DISCORD_ID),
+    ).resolves.toBe(PARTY_ID);
   });
 
   it("ignores players who haven't linked a League account", async () => {
@@ -327,7 +557,7 @@ describe("handleEnterAram", () => {
       handleEnterAram(enterLobby(ALICE_DISCORD_ID, PARTY_ID), tracking.deps),
     ).resolves.toBeUndefined();
     expect(errorLog).toHaveBeenCalledWith(
-      "Failed to add {username} to party {partyId}",
+      "Failed to add {username} to their party",
       { err: expect.any(Error) },
     );
   });
