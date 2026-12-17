@@ -1,4 +1,7 @@
+import { ARAM_QUEUE } from "../../riot/client.ts";
 import type { Command } from "../types.ts";
+
+const MATCH_COUNT = 10;
 
 const history: Command = {
   name: "history",
@@ -24,31 +27,34 @@ const history: Command = {
 
     try {
       const puuid = trackedUser.puuid;
-      const matchesData = await riot.getMatchIds(puuid);
+      // Normal ARAM only: Mayhem matches never come back from match-v5.
+      const matchIds = await riot.getMatchIds(puuid, MATCH_COUNT, undefined, [
+        ARAM_QUEUE,
+      ]);
 
-      const combineMatches = matchesData.map((matchId) =>
-        riot.getMatch(matchId),
-      );
-      // rate limit issue - might need some long awaiting work around
-      const matchResults = await Promise.all(combineMatches);
+      // One match at a time, so a run never has more than one Riot request
+      // in flight - several people using this at once would otherwise burst
+      // the rate limit.
+      const totals = { kills: 0, deaths: 0, assists: 0 };
+      for (const matchId of matchIds) {
+        const match = await riot.getMatch(matchId);
+        const participant = match.info.participants.find(
+          (p) => p.puuid === puuid,
+        );
+        if (!participant) {
+          logger.warn("{puuid} is not a participant in {matchId}", {
+            puuid,
+            matchId,
+          });
+          continue;
+        }
+        totals.kills += participant.kills;
+        totals.deaths += participant.deaths;
+        totals.assists += participant.assists;
+      }
 
-      const combinedResults = matchResults.reduce(
-        (acc, matchData) => {
-          const participant = matchData.info.participants[0];
-          return {
-            kills: acc.kills + participant.kills,
-            deaths: acc.deaths + participant.deaths,
-            assists: acc.assists + participant.assists,
-          };
-        },
-        {
-          kills: 0,
-          deaths: 0,
-          assists: 0,
-        },
-      );
       await reply.edit(
-        `Match Results (ARAM & ARAM: Mayhem): ${combinedResults.kills}/${combinedResults.deaths}/${combinedResults.assists}`,
+        `Match Results (ARAM): ${totals.kills}/${totals.deaths}/${totals.assists}`,
       );
     } catch (err) {
       logger.error("Failed to fetch match history for {discordId}", {

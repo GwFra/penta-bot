@@ -87,14 +87,16 @@ export function createRiotClient({
 
     // Most recent match ids across the ARAM queues, newest first. startTime
     // is epoch seconds. Match-v5 filters on one queue per request, so this
-    // asks once per queue and keeps the newest `count` of the lot.
+    // asks once per queue and keeps the newest `count` of the lot. Pass
+    // `queues` to ask for fewer - each queue costs one request.
     async getMatchIds(
       puuid: string,
       count = 10,
       startTime?: number,
+      queues: readonly number[] = [...ARAM_QUEUES.keys()],
     ): Promise<string[]> {
       const perQueue = await Promise.all(
-        [...ARAM_QUEUES.keys()].map((queue) =>
+        queues.map((queue) =>
           get<string[]>(
             `${regionalBaseUrl}${MATCHES_V5}/by-puuid/${puuid}/ids?start=0&count=${count}&queue=${queue}${startTime ? `&startTime=${startTime}` : ""}`,
           ),
