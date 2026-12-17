@@ -36,22 +36,27 @@ export const matchStats = pgTable(
   (t) => [unique().on(t.userId, t.matchId)],
 );
 
-export const stolenPentas = pgTable("stolen_pentas", {
-  id: serial("id").primaryKey(),
-  matchId: text("match_id").notNull(),
-  stolenBy: integer("stolen_by")
-    .notNull()
-    .references(() => users.id, {
-      onDelete: "cascade",
-    }),
-  stolenFrom: integer("stolen_from")
-    .notNull()
-    .references(() => users.id, {
-      onDelete: "cascade",
-    }),
-  gameTimestamp: integer("game_timestamp").notNull(),
-  recordedAt: timestamp("recorded_at", { withTimezone: true }).defaultNow(),
-});
+export const stolenPentas = pgTable(
+  "stolen_pentas",
+  {
+    id: serial("id").primaryKey(),
+    matchId: text("match_id").notNull(),
+    stolenBy: integer("stolen_by")
+      .notNull()
+      .references(() => users.id, {
+        onDelete: "cascade",
+      }),
+    stolenFrom: integer("stolen_from")
+      .notNull()
+      .references(() => users.id, {
+        onDelete: "cascade",
+      }),
+    gameTimestamp: integer("game_timestamp").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).defaultNow(),
+  },
+  // One row per steal, so reprocessing a match can't count it twice.
+  (t) => [unique().on(t.matchId, t.stolenBy, t.stolenFrom, t.gameTimestamp)],
+);
 
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;

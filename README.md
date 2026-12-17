@@ -81,7 +81,7 @@ web/                            -> the public website: React + Tailwind + shadcn
     ├── lib/site.ts             -> shared links, contact details, Riot legal notice
     └── index.css               -> Tailwind + theme colours
 
-scripts/                        -> one-off dev scripts (Riot/Redis examples, migrate)
+scripts/                        -> one-off dev scripts (Riot/Redis examples)
 drizzle/                        -> generated SQL migrations (`npm run db:generate`) - don't edit by hand
 drizzle.config.ts               -> drizzle-kit config for `db:generate` / `db:push`
 tsconfig.json                   -> type-checks everything (src, test, scripts)

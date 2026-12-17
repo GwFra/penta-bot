@@ -44,7 +44,11 @@ export function createStatsRepo(db: Db) {
       snowballsMissed,
       stolenPentas,
     }: SaveMatchStatsInput): Promise<void> {
-      await db
+      // Both inserts ignore rows already saved (unique constraints on each
+      // table), so reprocessing a match is a no-op. The neon-http driver has
+      // no interactive transactions; db.batch runs them as one, so a match
+      // is never half-saved.
+      const saveStats = db
         .insert(matchStats)
         .values({
           userId,
@@ -55,16 +59,25 @@ export function createStatsRepo(db: Db) {
         })
         .onConflictDoNothing();
 
-      if (stolenPentas.length) {
-        await db.insert(stolenPentasDB).values(
-          stolenPentas.map(({ stolenBy, stolenFrom, timestamp }) => ({
-            matchId,
-            stolenBy,
-            stolenFrom,
-            gameTimestamp: timestamp,
-          })),
-        );
+      if (!stolenPentas.length) {
+        await saveStats;
+        return;
       }
+
+      await db.batch([
+        saveStats,
+        db
+          .insert(stolenPentasDB)
+          .values(
+            stolenPentas.map(({ stolenBy, stolenFrom, timestamp }) => ({
+              matchId,
+              stolenBy,
+              stolenFrom,
+              gameTimestamp: timestamp,
+            })),
+          )
+          .onConflictDoNothing(),
+      ]);
     },
 
     async getUserStats(discordId: string): Promise<UserStats | null> {

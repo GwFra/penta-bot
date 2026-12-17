@@ -1,0 +1,1 @@
+ALTER TABLE "stolen_pentas" ADD CONSTRAINT "stolen_pentas_match_id_stolen_by_stolen_from_game_timestamp_unique" UNIQUE("match_id","stolen_by","stolen_from","game_timestamp");
