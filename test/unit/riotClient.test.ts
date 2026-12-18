@@ -1,6 +1,17 @@
-import { isAramQueue, queueName, toMatchId } from "../../src/riot/client.ts";
+import {
+  createRiotClient,
+  isAramQueue,
+  queueName,
+  toMatchId,
+} from "../../src/riot/client.ts";
 import { HttpError } from "../../src/lib/http.ts";
-import { TEST_API_KEY, jsonResponse, stubFetch, testRiot } from "../helpers.ts";
+import {
+  TEST_API_KEY,
+  jsonResponse,
+  silentLogger,
+  stubFetch,
+  testRiot,
+} from "../helpers.ts";
 
 const EUROPE = "https://europe.api.riotgames.com";
 
@@ -24,13 +35,48 @@ describe("Riot client", () => {
     expect(url).not.toContain("api_key");
   });
 
-  it("getAccountByRiotId looks up a Riot ID on the EUW tagline", async () => {
-    const { url } = await requestFor((riot) =>
-      riot.getAccountByRiotId("elementninjara"),
-    );
-    expect(url).toBe(
-      `${EUROPE}/riot/account/v1/accounts/by-riot-id/elementninjara/EUW`,
-    );
+  describe("getAccountByRiotId", () => {
+    const ACCOUNTS = `${EUROPE}/riot/account/v1/accounts/by-riot-id`;
+
+    it("looks up a Riot ID on the EUW tagline", async () => {
+      const { url } = await requestFor((riot) =>
+        riot.getAccountByRiotId("elementninjara"),
+      );
+      expect(url).toBe(`${ACCOUNTS}/elementninjara/EUW`);
+    });
+
+    it("encodes spaces in the name", async () => {
+      const { url } = await requestFor((riot) =>
+        riot.getAccountByRiotId("Some Name"),
+      );
+      expect(url).toBe(`${ACCOUNTS}/Some%20Name/EUW`);
+    });
+
+    it("encodes non-ASCII characters in the name", async () => {
+      const { url } = await requestFor((riot) =>
+        riot.getAccountByRiotId("Héloïse"),
+      );
+      expect(url).toBe(`${ACCOUNTS}/H%C3%A9lo%C3%AFse/EUW`);
+    });
+
+    it("keeps a # in the name inside the name, still on the EUW tag", async () => {
+      const { url } = await requestFor((riot) =>
+        riot.getAccountByRiotId("Name#NA1"),
+      );
+      expect(url).toBe(`${ACCOUNTS}/Name%23NA1/EUW`);
+    });
+
+    it("always asks europe, whatever region the client is set up for", async () => {
+      const fetchMock = stubFetch(async () => jsonResponse({}));
+      await createRiotClient({
+        apiKey: TEST_API_KEY,
+        regionalBaseUrl: "https://americas.api.riotgames.com",
+        logger: silentLogger(),
+      }).getAccountByRiotId("elementninjara");
+      expect(String(fetchMock.mock.calls[0][0])).toBe(
+        `${ACCOUNTS}/elementninjara/EUW`,
+      );
+    });
   });
 
   describe("getMatchIds", () => {

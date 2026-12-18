@@ -37,9 +37,17 @@ const gameIdOf = (matchId: string): number =>
 const EUW_PLATFORM_BASE_URL = "https://euw1.api.riotgames.com";
 const PLATFORM = "EUW1";
 
+// EUW on purpose: the bot is only run locally for a group of friends who
+// all play on EUW, so every Riot ID is looked up with the EUW tag through
+// the europe region that serves it. If it is ever used outside EUW, parse
+// the tag from the player's Riot ID (Name#TAG) instead of fixing it here.
+export const RIOT_TAG_LINE = "EUW";
+const EUW_ACCOUNT_BASE_URL = "https://europe.api.riotgames.com";
+
 export interface RiotClientOptions {
   apiKey: string;
-  // Regional routing host for account/match APIs, e.g. https://europe.api.riotgames.com
+  // Regional routing host for the match API, e.g. https://europe.api.riotgames.com
+  // (account lookups always go to europe - see RIOT_TAG_LINE).
   regionalBaseUrl: string;
   platformBaseUrl?: string;
   logger: Logger;
@@ -79,10 +87,10 @@ export function createRiotClient({
   };
 
   return {
-    // Defaults to the EUW tagline.
-    getAccountByRiotId: (gameName: string, tagLine = "EUW") =>
+    // Always the EUW tag via the europe region - see RIOT_TAG_LINE.
+    getAccountByRiotId: (gameName: string) =>
       get<RiotAccount>(
-        `${regionalBaseUrl}/riot/account/v1/accounts/by-riot-id/${gameName}/${tagLine}`,
+        `${EUW_ACCOUNT_BASE_URL}/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(RIOT_TAG_LINE)}`,
       ),
 
     // Most recent match ids across the ARAM queues, newest first. startTime

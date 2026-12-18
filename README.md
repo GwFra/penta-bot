@@ -281,10 +281,12 @@ working directory, so run the bot from the repo root.
 ### Riot API (`src/riot/client.ts`)
 
 The API key is sent as the `X-Riot-Token` header, never in the URL.
-Account and match-v5 calls go to `RIOT_BASE_API` (regional routing, e.g.
+Match-v5 calls go to `RIOT_BASE_API` (regional routing, e.g.
 `https://europe.api.riotgames.com`). Spectator-v5 is platform-routed and
-defaults to EUW (`https://euw1.api.riotgames.com`). Riot ID lookups default
-to the `EUW` tagline.
+defaults to EUW (`https://euw1.api.riotgames.com`). Riot ID lookups always
+use the `EUW` tag through `europe` (`RIOT_TAG_LINE`): the bot is only run
+for EUW players, so the tag is fixed on purpose rather than parsed from the
+Riot ID. Linked accounts are stored with their full Riot ID (`Name#EUW`).
 
 ## Setup
 

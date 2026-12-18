@@ -1,4 +1,4 @@
-import type { RiotClient } from "../../riot/client.ts";
+import { RIOT_TAG_LINE, type RiotClient } from "../../riot/client.ts";
 import type { UserRepo } from "./userRepo.ts";
 import type { User } from "../../infra/db/schema.ts";
 
@@ -23,8 +23,9 @@ export interface AccountLinkDeps {
 const LEAGUE_CONNECTION_TYPE = "leagueoflegends";
 
 // Looks for a League of Legends connection on the user's Discord account,
-// resolves its summoner name to a Riot PUUID, and upserts the user into the
-// DB. Returns the stored user, or null when they have no LoL account linked
+// resolves its name to a Riot PUUID (always on the EUW tag - see
+// RIOT_TAG_LINE), and upserts the user into the DB with their full Riot ID.
+// Returns the stored user, or null when they have no LoL account linked
 // (nothing to track yet).
 export async function linkLeagueAccount(
   discordUser: DiscordIdentity,
@@ -39,7 +40,9 @@ export async function linkLeagueAccount(
   return users.upsertUser({
     discordId: discordUser.id,
     discordName: discordUser.username,
-    lolName: league.name,
+    // The full Riot ID (Name#EUW): Riot policy is to show Riot IDs, not
+    // summoner names.
+    lolName: `${league.name}#${RIOT_TAG_LINE}`,
     puuid,
   });
 }
