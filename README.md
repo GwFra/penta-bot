@@ -232,8 +232,11 @@ All commands use the `!` prefix.
 ### Account linking - Discord OAuth2 (`src/web/server.ts`)
 
 - `GET /auth/discord` redirects to Discord's consent screen with the
-  `identify connections` scopes.
-- `GET /auth/discord/callback` exchanges the code for a token, reads the
+  `identify connections` scopes and a random `state`, also kept in a signed
+  10-minute cookie.
+- `GET /auth/discord/callback` rejects the request unless its `state`
+  matches the cookie (so nobody can make another person's browser finish a
+  flow they started), then exchanges the code for a token, reads the
   user's identity and connections, and calls `linkLeagueAccount`. That finds
   the `leagueoflegends` connection, resolves it to a PUUID via Riot's
   account API, and upserts the `users` row. It then shows a success or error
@@ -295,6 +298,7 @@ Copy `.env.sample` to `.env` and fill in:
 | -------------------------------------------- | -------- | ----------------------------------------------------------------------------- |
 | `DISCORD_TOKEN`                              | yes      | Bot token                                                                     |
 | `CLIENT_ID`, `CLIENT_SECRET`, `REDIRECT_URI` | yes      | Discord OAuth2 app credentials (account linking)                              |
+| `SESSION_SECRET`                             | yes      | Signs the OAuth state cookie; any long random string                          |
 | `RIOT_API_KEY`                               | yes      | Riot API key (development keys expire every 24h)                              |
 | `RIOT_BASE_API`                              | yes      | Regional routing host, e.g. `https://europe.api.riotgames.com`                |
 | `DATABASE_URL`                               | yes      | Neon/Postgres connection string                                               |

@@ -37,6 +37,7 @@ registerEvents(client, commands, ctx);
 startWebServer({
   port: config.port,
   oauth: config.oauth,
+  sessionSecret: config.sessionSecret,
   logger,
   linkAccount: (user, connections) => linkLeagueAccount(user, connections, ctx),
 });

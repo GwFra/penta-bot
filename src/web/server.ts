@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import cookieParser from "cookie-parser";
 import { PermissionFlagsBits } from "discord.js";
 import express from "express";
 import { successPage, errorPage } from "./pages.ts";
@@ -17,6 +19,8 @@ export interface OAuthConfig {
 export interface WebServerOptions {
   port: string | number;
   oauth: OAuthConfig;
+  // Signs the OAuth state cookie.
+  sessionSecret: string;
   // Links the Discord user's League connection to a tracked user; resolves
   // null when they have no League account connected.
   linkAccount: (
@@ -56,26 +60,62 @@ export function inviteUrl(clientId: string): string {
   return `https://discord.com/oauth2/authorize?${params}`;
 }
 
+// The OAuth state cookie: set when the flow starts, checked and cleared
+// when Discord sends the user back. Signed, so it can't be forged, and
+// scoped to the auth routes.
+const STATE_COOKIE = "oauth_state";
+const STATE_TTL_MS = 10 * 60 * 1000;
+
 function createAuthRouter({
   oauth: { clientId, clientSecret, redirectUri },
   linkAccount,
   logger,
-}: Omit<WebServerOptions, "port">) {
+}: Omit<WebServerOptions, "port" | "sessionSecret">) {
   const router = express.Router();
+  const cookieOptions = {
+    httpOnly: true,
+    // Served over https in production; plain http in local dev.
+    secure: redirectUri.startsWith("https://"),
+    sameSite: "lax",
+    path: "/auth/discord",
+  } as const;
 
-  // Step 1: send the user here to start the OAuth2 flow
+  // Step 1: send the user here to start the OAuth2 flow. The random state
+  // goes to Discord and into a cookie; the callback only accepts a code
+  // that comes back with the same state, so nobody can make someone else's
+  // browser finish a flow they started (login CSRF).
   router.get("/auth/discord", (req, res) => {
+    const state = randomBytes(16).toString("hex");
+    res.cookie(STATE_COOKIE, state, {
+      ...cookieOptions,
+      signed: true,
+      maxAge: STATE_TTL_MS,
+    });
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: "code",
       scope: "identify connections",
+      state,
     });
     res.redirect(`https://discord.com/api/oauth2/authorize?${params}`);
   });
 
   // Step 2: Discord redirects back here with a one-time code
   router.get("/auth/discord/callback", async (req, res) => {
+    // Missing, expired or tampered cookies all read as not a string.
+    const expectedState: unknown = req.signedCookies[STATE_COOKIE];
+    res.clearCookie(STATE_COOKIE, cookieOptions);
+    if (
+      typeof expectedState !== "string" ||
+      req.query.state !== expectedState
+    ) {
+      logger.warn("Discord OAuth callback with a missing or wrong state");
+      return void res
+        .status(400)
+        .send(errorPage("This link has expired. Please start again."));
+    }
+
     const code = req.query.code;
     if (!code || typeof code !== "string") {
       return void res.status(400).send(errorPage("Missing authorization code"));
@@ -149,8 +189,13 @@ function createAuthRouter({
   return router;
 }
 
-export function startWebServer({ port, ...options }: WebServerOptions): void {
+// The Express app without listening, so tests can drive it.
+export function createApp({
+  sessionSecret,
+  ...options
+}: Omit<WebServerOptions, "port">) {
   const app = express();
+  app.use(cookieParser(sessionSecret));
   app.use(createAuthRouter(options));
   app.get("/invite", (req, res) =>
     res.redirect(inviteUrl(options.oauth.clientId)),
@@ -161,7 +206,11 @@ export function startWebServer({ port, ...options }: WebServerOptions): void {
   // The website, built by `npm run build:web`. `extensions` serves
   // privacy.html at /privacy.
   app.use(express.static("web/dist", { extensions: ["html"] }));
-  app.listen(port, () =>
+  return app;
+}
+
+export function startWebServer({ port, ...options }: WebServerOptions): void {
+  createApp(options).listen(port, () =>
     options.logger.info("Auth server listening on port {port}", { port }),
   );
 }

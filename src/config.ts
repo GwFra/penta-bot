@@ -25,6 +25,8 @@ export interface Config {
     // Regional routing host for account/match APIs, e.g. https://europe.api.riotgames.com
     regionalBaseUrl: string;
   };
+  // Signs cookies set by the web server (the OAuth state).
+  sessionSecret: string;
   databaseUrl: string;
   // Optional - ioredis falls back to localhost:6379 when unset.
   redisUrl?: string;
@@ -44,6 +46,7 @@ export function loadConfig(): Config {
       apiKey: requireEnv("RIOT_API_KEY"),
       regionalBaseUrl: requireEnv("RIOT_BASE_API"),
     },
+    sessionSecret: requireEnv("SESSION_SECRET"),
     databaseUrl: requireEnv("DATABASE_URL"),
     redisUrl: process.env.REDIS_URL,
     port: process.env.PORT || 3000,
