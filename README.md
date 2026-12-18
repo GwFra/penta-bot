@@ -20,12 +20,13 @@ src/
 ├── bot/                        -> everything Discord-specific
 │   ├── client.ts               -> discord.js Client + gateway intents
 │   ├── types.ts                -> Command and BotContext (the deps every handler gets)
-│   ├── announce.ts             -> posts game results in a server's system channel
+│   ├── announce.ts             -> posts game results in a server's results channel
 │   ├── commands/
 │   │   ├── index.ts            -> command registry - add new commands here
 │   │   ├── ping.ts             -> !ping
 │   │   ├── history.ts          -> !history
-│   │   └── leaderboard.ts      -> !leaderboard
+│   │   ├── leaderboard.ts      -> !leaderboard
+│   │   └── setup.ts            -> !setup (results channel)
 │   └── events/
 │       ├── index.ts            -> registers all handlers on the client
 │       ├── ready.ts            -> logs the bot's tag once connected, resumes game watchers
@@ -41,16 +42,18 @@ src/
 │   │   ├── analysis.ts         -> pure: (match, timeline, tracked) -> penta/steal/snowball stats
 │   │   ├── resultsMessage.ts   -> pure: analysis results -> the Discord results message
 │   │   └── statsRepo.ts        -> match_stats / stolen_pentas reads and writes
-│   └── accounts/
-│       ├── accountLink.ts      -> Discord connection -> Riot PUUID -> users row
-│       └── userRepo.ts         -> users table reads and writes
+│   ├── accounts/
+│   │   ├── accountLink.ts      -> Discord connection -> Riot PUUID -> users row
+│   │   └── userRepo.ts         -> users table reads and writes
+│   └── guilds/
+│       └── guildSettingsRepo.ts -> guild_settings reads and writes (results channel)
 ├── riot/
 │   ├── client.ts               -> typed Riot API client (account, match-v5, spectator-v5)
 │   └── types.ts                -> the parts of Riot's responses the bot reads
 ├── infra/
 │   ├── db/
 │   │   ├── index.ts            -> createDb() - Drizzle over Neon
-│   │   └── schema.ts           -> users, match_stats, stolen_pentas
+│   │   └── schema.ts           -> users, match_stats, stolen_pentas, guild_settings
 │   └── redis.ts                -> createRedis()
 ├── web/                        -> Express server: website, /invite and the Discord OAuth2 account-link flow
 │   ├── server.ts
@@ -191,10 +194,11 @@ Mayhem counts too).
        who were in the game;
      - saves each player's stats and stolen pentas
        (`statsRepo.saveMatchStats`);
-     - posts a summary (`formatMatchResults`) in the server's system channel
-       (`bot/announce.ts`). Players are shown as mentions without pinging
-       anyone. If the server has no system channel, the post is skipped and
-       a warning logged.
+     - posts a summary (`formatMatchResults`) in the server's results
+       channel (`bot/announce.ts`): the one set with `!setup`, else the
+       system channel. A channel the bot can't view or send in is logged and
+       skipped, and if neither works the post is skipped with a warning.
+       Players are shown as mentions without pinging anyone.
    - It stops when the party is empty with no game in progress, or after an
      hour without a live game. The next ARAM presence update starts it
      again.
@@ -223,11 +227,12 @@ player in the match:
 
 All commands use the `!` prefix.
 
-| Command        | Usage                | Description                                                                                                                       |
-| -------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `!ping`        | `!ping`              | Replies "Pong!".                                                                                                                  |
-| `!history`     | `!history [@member]` | Fetches the last 10 ARAM matches for you (or the mentioned member, if they've linked an account) and replies with combined K/D/A. |
-| `!leaderboard` | `!leaderboard`       | Renders a pentas / stolen / lost / snowballs-missed table. Currently uses hard-coded sample data.                                 |
+| Command        | Usage                | Description                                                                                                                             |
+| -------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `!ping`        | `!ping`              | Replies "Pong!".                                                                                                                        |
+| `!history`     | `!history [@member]` | Fetches the last 10 ARAM matches for you (or the mentioned member, if they've linked an account) and replies with combined K/D/A.       |
+| `!leaderboard` | `!leaderboard`       | Renders a pentas / stolen / lost / snowballs-missed table. Currently uses hard-coded sample data.                                       |
+| `!setup`       | `!setup #channel`    | Sets the channel game results are posted in (default: the system channel). Needs Manage Server, and the bot must be able to post there. |
 
 ### Account linking - Discord OAuth2 (`src/web/server.ts`)
 
@@ -266,6 +271,8 @@ working directory, so run the bot from the repo root.
   (unique per `user_id` + `match_id`).
 - `stolen_pentas` - a penta stolen from one tracked user by another, with
   the in-game timestamp.
+- `guild_settings` - one row per server: the results channel set with
+  `!setup`, plus `timezone` and `dashboard_share_token` (not used yet).
 
 **Redis, via ioredis** (`src/features/games/partyStore.ts`):
 

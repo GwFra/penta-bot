@@ -62,3 +62,16 @@ export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type MatchStats = typeof matchStats.$inferSelect;
 export type StolenPenta = typeof stolenPentas.$inferSelect;
+
+// Per-server settings, one row per Discord server. A server without a row
+// uses the defaults (results in its system channel).
+export const guildSettings = pgTable("guild_settings", {
+  guildId: text("guild_id").primaryKey(),
+  // Where match results are posted; set with !setup.
+  resultsChannelId: text("results_channel_id"),
+  timezone: text("timezone").default("Europe/London"),
+  dashboardShareToken: text("dashboard_share_token"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+});
+
+export type GuildSettings = typeof guildSettings.$inferSelect;

@@ -13,6 +13,7 @@ import { createRiotClient } from "./riot/client.ts";
 import { createUserRepo } from "./features/accounts/userRepo.ts";
 import { linkLeagueAccount } from "./features/accounts/accountLink.ts";
 import { createStatsRepo } from "./features/pentas/statsRepo.ts";
+import { createGuildSettingsRepo } from "./features/guilds/guildSettingsRepo.ts";
 import { createPartyStore } from "./features/games/partyStore.ts";
 import { createGameWatchers } from "./features/games/watcher.ts";
 import { startWebServer } from "./web/server.ts";
@@ -22,12 +23,14 @@ const logger = createLogger(config.logging);
 
 const db = createDb(config.databaseUrl);
 const client = createClient();
+const guildSettings = createGuildSettingsRepo(db);
 const deps = {
   riot: createRiotClient({ ...config.riot, logger }),
   users: createUserRepo(db),
   stats: createStatsRepo(db),
+  guildSettings,
   parties: createPartyStore(createRedis(config.redisUrl)),
-  announce: createAnnouncer(client, logger),
+  announce: createAnnouncer(client, guildSettings, logger),
   logger,
 };
 const ctx: BotContext = { ...deps, watchers: createGameWatchers(deps) };
