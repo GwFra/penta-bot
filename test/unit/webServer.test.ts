@@ -1,12 +1,14 @@
 import request from "supertest";
-import { createApp } from "../../src/web/server.ts";
+import { createApp, type HealthStatus } from "../../src/web/server.ts";
 import { jsonResponse, silentLogger, stubFetch } from "../helpers.ts";
 
 const TOKEN_URL = "https://discord.com/api/oauth2/token";
 
+const HEALTHY: HealthStatus = { discord: "ready", redis: "ok" };
+
 // The app with a linkAccount that always finds a League connection, and a
 // fetch stub answering Discord's token, user and connections endpoints.
-function testApp() {
+function testApp(health: HealthStatus = HEALTHY) {
   const fetchMock = stubFetch(async (input) => {
     const url = String(input);
     if (url === TOKEN_URL)
@@ -31,6 +33,7 @@ function testApp() {
       redirectUri: "https://example.com/auth/discord/callback",
     },
     sessionSecret: "test-secret",
+    health: async () => health,
     linkAccount,
     logger: silentLogger(),
   });
@@ -131,5 +134,24 @@ describe("Discord OAuth state", () => {
     expect((res.headers["set-cookie"] as unknown as string[])[0]).toMatch(
       /^oauth_state=;.*Expires=Thu, 01 Jan 1970/,
     );
+  });
+});
+
+describe("GET /healthz", () => {
+  it("is 200 when Discord is ready and Redis answers", async () => {
+    const res = await request(testApp().app).get("/healthz");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ discord: "ready", redis: "ok" });
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it.each<HealthStatus>([
+    { discord: "not ready", redis: "ok" },
+    { discord: "ready", redis: "down" },
+    { discord: "not ready", redis: "down" },
+  ])("is 503 for %o", async (status) => {
+    const res = await request(testApp(status).app).get("/healthz");
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual(status);
   });
 });

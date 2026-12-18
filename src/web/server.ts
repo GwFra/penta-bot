@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Server } from "node:http";
 import cookieParser from "cookie-parser";
 import { PermissionFlagsBits } from "discord.js";
 import express from "express";
@@ -21,6 +22,9 @@ export interface WebServerOptions {
   oauth: OAuthConfig;
   // Signs the OAuth state cookie.
   sessionSecret: string;
+  // Reports on the bot's connections for GET /healthz; built in index.ts so
+  // web/ doesn't need the Discord or Redis clients. Shouldn't throw.
+  health: () => Promise<HealthStatus>;
   // Links the Discord user's League connection to a tracked user; resolves
   // null when they have no League account connected.
   linkAccount: (
@@ -29,6 +33,14 @@ export interface WebServerOptions {
   ) => Promise<User | null>;
   logger: Logger;
 }
+
+export interface HealthStatus {
+  discord: "ready" | "not ready";
+  redis: "ok" | "down";
+}
+
+const isHealthy = ({ discord, redis }: HealthStatus) =>
+  discord === "ready" && redis === "ok";
 
 interface DiscordTokenResponse {
   access_token: string;
@@ -70,7 +82,7 @@ function createAuthRouter({
   oauth: { clientId, clientSecret, redirectUri },
   linkAccount,
   logger,
-}: Omit<WebServerOptions, "port" | "sessionSecret">) {
+}: Omit<WebServerOptions, "port" | "sessionSecret" | "health">) {
   const router = express.Router();
   const cookieOptions = {
     httpOnly: true,
@@ -192,9 +204,19 @@ function createAuthRouter({
 // The Express app without listening, so tests can drive it.
 export function createApp({
   sessionSecret,
+  health,
   ...options
 }: Omit<WebServerOptions, "port">) {
   const app = express();
+  // For the host's health check: 200 when connected to Discord and Redis,
+  // 503 otherwise.
+  app.get("/healthz", async (_req, res) => {
+    const status = await health();
+    res
+      .status(isHealthy(status) ? 200 : 503)
+      .set("Cache-Control", "no-store")
+      .json(status);
+  });
   app.use(cookieParser(sessionSecret));
   app.use(createAuthRouter(options));
   app.get("/invite", (req, res) =>
@@ -209,8 +231,9 @@ export function createApp({
   return app;
 }
 
-export function startWebServer({ port, ...options }: WebServerOptions): void {
-  createApp(options).listen(port, () =>
+// Returns the listening server, so shutdown can close it.
+export function startWebServer({ port, ...options }: WebServerOptions): Server {
+  return createApp(options).listen(port, () =>
     options.logger.info("Auth server listening on port {port}", { port }),
   );
 }

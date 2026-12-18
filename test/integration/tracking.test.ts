@@ -158,6 +158,44 @@ describe("watching a party", () => {
   });
 });
 
+describe("stopping watchers for shutdown", () => {
+  beforeEach(() => useFakeClock());
+
+  it("stops mid-game without waiting out the poll, keeping it for resume", async () => {
+    withParty(partyHash(PUUID.alice));
+    useRiot({ ...routesFor(stolenPenta), spectator: [live] });
+    const watchers = createGameWatchers(tracking.deps);
+
+    const watching = watchers.watch(PARTY_ID);
+    await vi.advanceTimersByTimeAsync(0); // first check: game found
+    expect(tracking.currentGames.get(PARTY_ID)?.matchId).toBe(
+      stolenPenta.matchId,
+    );
+
+    await watchers.stop(); // resolves with no timers advanced
+    await expect(watching).resolves.toEqual([]);
+    // Still marked as watched, with its game, so resume() restarts it.
+    expect(tracking.parties.unmarkWatching).not.toHaveBeenCalled();
+    await expect(tracking.parties.listWatching()).resolves.toEqual([PARTY_ID]);
+    expect(tracking.currentGames.get(PARTY_ID)?.matchId).toBe(
+      stolenPenta.matchId,
+    );
+    expect(urlsMatching("/matches/")).toHaveLength(0);
+  });
+
+  it("starts no new watchers once stopped", async () => {
+    withParty(partyHash(PUUID.alice));
+    useRiot(routesFor(stolenPenta));
+    const watchers = createGameWatchers(tracking.deps);
+
+    await watchers.stop();
+
+    await expect(watchers.watch(PARTY_ID)).resolves.toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(tracking.parties.markWatching).not.toHaveBeenCalled();
+  });
+});
+
 describe("watching a party - spectator retries", () => {
   beforeEach(() => {
     useFakeClock();

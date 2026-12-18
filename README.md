@@ -142,6 +142,11 @@ index.ts ──▶ bot/ ──▶ features/ ──▶ riot/, infra/, lib/
    Once ready, it resumes watching any parties that were mid-session when
    the bot last stopped.
 4. Starts the OAuth web server on `PORT` (default `3000`) and logs in.
+5. On `SIGTERM` (hosts send it on every deploy) or `SIGINT` (Ctrl+C), shuts
+   down cleanly (`lib/shutdown.ts`): closes the web server, stops the game
+   watchers at their next check, disconnects from Discord, closes Redis and
+   exits 0. Watchers stay listed in Redis with their current game, so they
+   resume on the next start. If shutdown takes over 10 seconds it exits 1.
 
 ### Automatic game tracking (`src/features/games/`)
 
@@ -252,6 +257,10 @@ All commands use the `!` prefix.
 - `GET /` is the landing page; `/privacy` and `/terms` are the privacy
   policy and terms of service. They're static files from `web/dist`, so run
   `npm run build:web` first.
+- `GET /healthz` is for the host's health check: `200` with
+  `{ "discord": "ready", "redis": "ok" }` when the bot is connected to
+  Discord and Redis answers a `PING` within 2 seconds, otherwise `503` with
+  the same fields showing what's wrong.
 - `GET /invite` redirects to Discord's add-bot screen, built from
   `CLIENT_ID` with the View Channels, Send Messages and Read Message History
   permissions.
@@ -379,8 +388,8 @@ Then open http://localhost:3000. `docker:run` runs:
 docker run --rm --init --name penta-bot --env-file .env -e LOG_FILE= -e SEQ_URL= -p 3000:3000 penta-bot
 ```
 
-`--init` lets Ctrl+C stop the container (Node running as the container's
-first process ignores it otherwise), `--rm` deletes the container when it
+`--init` passes Ctrl+C on to the bot, which shuts down cleanly, as it
+does for `docker stop`. `--rm` deletes the container when it
 stops, and `--name` lets you run `docker logs penta-bot` or
 `docker stop penta-bot` from another terminal.
 
@@ -391,6 +400,9 @@ How the image is built:
 - **Run stage:** copies `dist/`, `web/dist/`, `src/web/assets/` and the
   production `node_modules` into `/app`, and runs `node dist/index.js` as the
   unprivileged `node` user. The server listens on `PORT` (default `3000`).
+- **Health check:** Docker polls `/healthz` every 30 seconds and marks the
+  container unhealthy after 3 failures (`docker ps` shows it). Hosts with
+  their own HTTP check can point it at `/healthz` instead.
 - **Config** comes from environment variables only. `.dockerignore` keeps
   `.env` out of the image, so pass it with `--env-file` or set the variables
   on the host.

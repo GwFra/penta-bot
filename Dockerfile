@@ -43,4 +43,8 @@ USER node
 
 # The OAuth/website server. Hosts like Railway set PORT themselves.
 EXPOSE 3000
+# 200 once connected to Discord and Redis (see GET /healthz). The slim image
+# has no curl, so Node makes the request.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "fetch('http://localhost:' + (process.env.PORT || 3000) + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "dist/index.js"]

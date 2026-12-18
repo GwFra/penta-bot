@@ -12,7 +12,9 @@
 // It stops when the party is empty with no game in progress, or after
 // WATCH_IDLE_TIMEOUT_MS without seeing a live game. Anything worth keeping
 // across a restart (the parties being watched and their current games)
-// lives in Redis - see resume().
+// lives in Redis - see resume(). stop() (on shutdown) ends every watcher
+// at its next check but leaves that state alone, so they resume on the
+// next start.
 //
 // One watcher per party, held in memory: this assumes a single bot process.
 import { sleep, withRetry } from "../../lib/retry.ts";
@@ -33,10 +35,17 @@ export interface WatcherDeps extends MatchDeps {
 
 export function createGameWatchers(deps: WatcherDeps) {
   const running = new Map<string, Promise<MatchResultSummary[][]>>();
+  const shutdown = new AbortController();
 
   // Starts watching the party unless it's already being watched. Resolves,
   // when the watcher stops, with the results of every game it processed.
   const watch = (partyId: string): Promise<MatchResultSummary[][]> => {
+    if (shutdown.signal.aborted) {
+      deps.logger.debug("Shutting down, not watching party {partyId}", {
+        partyId,
+      });
+      return Promise.resolve([]);
+    }
     const existing = running.get(partyId);
     if (existing) {
       deps.logger.debug("Party {partyId} is already being watched", {
@@ -45,7 +54,7 @@ export function createGameWatchers(deps: WatcherDeps) {
       return existing;
     }
 
-    const run = watchParty(partyId, deps)
+    const run = watchParty(partyId, deps, shutdown.signal)
       .catch((err) => {
         deps.logger.error("Watcher for party {partyId} crashed", {
           partyId,
@@ -67,6 +76,14 @@ export function createGameWatchers(deps: WatcherDeps) {
       for (const partyId of partyIds) void watch(partyId);
       return partyIds;
     },
+
+    // For shutdown: stops every watcher at its next check (a game being
+    // processed is finished first) and starts no new ones. They stay
+    // listed in Redis, so resume() restarts them on the next start.
+    async stop(): Promise<void> {
+      shutdown.abort();
+      await Promise.all(running.values());
+    },
   };
 }
 
@@ -75,6 +92,7 @@ export type GameWatchers = ReturnType<typeof createGameWatchers>;
 async function watchParty(
   partyId: string,
   deps: WatcherDeps,
+  signal: AbortSignal,
 ): Promise<MatchResultSummary[][]> {
   const { parties, riot, logger } = deps;
   const log = logger.child({ partyId });
@@ -112,6 +130,10 @@ async function watchParty(
 
   try {
     while (true) {
+      if (signal.aborted) {
+        log.info("Shutting down, will resume party {partyId}", summary());
+        break;
+      }
       const party = await parties.getParty(partyId);
       const game = await parties.getCurrentGame(partyId);
       const puuids = Object.values(party.members);
@@ -213,10 +235,11 @@ async function watchParty(
         });
       }
 
-      await sleep(POLL_INTERVAL_MS);
+      await sleep(POLL_INTERVAL_MS, signal);
     }
   } finally {
-    await parties.unmarkWatching(partyId);
+    // Left marked on shutdown, so resume() picks the party up again.
+    if (!signal.aborted) await parties.unmarkWatching(partyId);
   }
   return processed;
 }
