@@ -21,17 +21,16 @@ including the page you use to link your League of Legends account.
 
 ### When you link your League account
 
-You sign in with Discord and grant the `identify` and `connections` scopes. We
-then:
+You type `!link <your game name>` in Discord, and you may also sign in with
+Discord on the website (the `identify` scope only). We then:
 
 - store your **Discord user ID** and **Discord username**;
-- read your list of Discord connections **once**, to find your League of
-  Legends connection, and store only its **Riot ID** (name and tag);
-- send that Riot ID to the Riot Games API to look up your **PUUID** (Riot's
-  account identifier), and store it.
+- send the game name you typed, with the EUW tag, to the Riot Games API to
+  look up your **PUUID** (Riot's account identifier), and store the PUUID and
+  your **Riot ID** (name and tag).
 
-We don't store your Discord access token, your email address or any of your
-other connections.
+We don't read your Discord connections, and we don't store your Discord access
+token or your email address.
 
 ### Game data, for linked members
 
@@ -70,7 +69,7 @@ and party IDs. We use them to run and fix the Bot.
 - The content of your messages, other than the command lines described above
 - Discord access tokens, passwords or email addresses
 - Payment details
-- Any Discord connection other than League of Legends
+- Your Discord connections
 
 ---
 

@@ -24,6 +24,7 @@ src/
 │   ├── commands/
 │   │   ├── index.ts            -> command registry - add new commands here
 │   │   ├── ping.ts             -> !ping
+│   │   ├── link.ts             -> !link (links a League account)
 │   │   ├── history.ts          -> !history
 │   │   ├── leaderboard.ts      -> !leaderboard
 │   │   └── setup.ts            -> !setup (results channel)
@@ -43,7 +44,7 @@ src/
 │   │   ├── resultsMessage.ts   -> pure: analysis results -> the Discord results message
 │   │   └── statsRepo.ts        -> match_stats / stolen_pentas reads and writes
 │   ├── accounts/
-│   │   ├── accountLink.ts      -> Discord connection -> Riot PUUID -> users row
+│   │   ├── accountLink.ts      -> typed game name -> Riot PUUID -> users row; website sign-in
 │   │   └── userRepo.ts         -> users table reads and writes
 │   └── guilds/
 │       └── guildSettingsRepo.ts -> guild_settings reads and writes (results channel)
@@ -232,25 +233,33 @@ player in the match:
 
 All commands use the `!` prefix.
 
-| Command        | Usage                | Description                                                                                                                             |
-| -------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `!ping`        | `!ping`              | Replies "Pong!".                                                                                                                        |
-| `!history`     | `!history [@member]` | Fetches the last 10 ARAM matches for you (or the mentioned member, if they've linked an account) and replies with combined K/D/A.       |
-| `!leaderboard` | `!leaderboard`       | Renders a pentas / stolen / lost / snowballs-missed table. Currently uses hard-coded sample data.                                       |
-| `!setup`       | `!setup #channel`    | Sets the channel game results are posted in (default: the system channel). Needs Manage Server, and the bot must be able to post there. |
+| Command        | Usage                | Description                                                                                                                                                              |
+| -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `!ping`        | `!ping`              | Replies "Pong!".                                                                                                                                                         |
+| `!link`        | `!link <game name>`  | Links your League account: looks the game name up on the EUW tag (`Name` or `Name#EUW`), stores the PUUID and Riot ID. Refuses an account another member already linked. |
+| `!history`     | `!history [@member]` | Fetches the last 10 ARAM matches for you (or the mentioned member, if they've linked an account) and replies with combined K/D/A.                                        |
+| `!leaderboard` | `!leaderboard`       | Renders a pentas / stolen / lost / snowballs-missed table. Currently uses hard-coded sample data.                                                                        |
+| `!setup`       | `!setup #channel`    | Sets the channel game results are posted in (default: the system channel). Needs Manage Server, and the bot must be able to post there.                                  |
 
-### Account linking - Discord OAuth2 (`src/web/server.ts`)
+### Account linking
 
-- `GET /auth/discord` redirects to Discord's consent screen with the
-  `identify connections` scopes and a random `state`, also kept in a signed
-  10-minute cookie.
-- `GET /auth/discord/callback` rejects the request unless its `state`
-  matches the cookie (so nobody can make another person's browser finish a
-  flow they started), then exchanges the code for a token, reads the
-  user's identity and connections, and calls `linkLeagueAccount`. That finds
-  the `leagueoflegends` connection, resolves it to a PUUID via Riot's
-  account API, and upserts the `users` row. It then shows a success or error
-  page.
+Discord stopped returning League of Legends / Riot Games connections from
+`GET /users/@me/connections` on 10 Jul 2026, with no replacement, so the
+bot can't read a member's League account from Discord any more.
+
+- **`!link <game name>`** (`src/bot/commands/link.ts`) is how members link.
+  `linkRiotAccount` looks the name up on the EUW tag via Riot's account API
+  and upserts the `users` row with the PUUID and `Name#EUW`. A name with
+  another tag is refused, as is an account another member has linked.
+- **Discord sign-in** (`src/web/server.ts`): `GET /auth/discord` redirects to
+  Discord's consent screen with the `identify` scope only and a random
+  `state`, also kept in a signed 10-minute cookie. `GET /auth/discord/callback`
+  rejects the request unless its `state` matches the cookie (so nobody can
+  make another person's browser finish a flow they started), then exchanges
+  the code, reads the user and saves them with `registerDiscordUser` (Discord
+  ID and name, keeping any linked League account). The success page tells
+  them to run `!link` if they haven't. Sign-in never fails for lack of a
+  League account.
 
 ### Website (`web/`, served by `src/web/server.ts`)
 

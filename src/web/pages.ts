@@ -30,6 +30,8 @@ interface PageContent {
   badgePath: string;
   heading: string;
   tag: string;
+  // Escaped HTML.
+  hint?: string;
 }
 
 function page({
@@ -38,13 +40,14 @@ function page({
   badgePath,
   heading,
   tag,
+  hint = "You can close this tab and return to Discord.",
 }: PageContent): string {
   return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>penta-bot — Account linked</title>
+  <title>penta-bot — ${heading}</title>
   <style>
     * { margin: 0; box-sizing: border-box; }
 
@@ -111,6 +114,13 @@ function page({
       font-size: 0.85rem;
       margin-top: 1.25rem;
     }
+
+    .hint code {
+      color: #dbdee1;
+      background: #2b2d31;
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+    }
   </style>
 </head>
 <body>
@@ -125,21 +135,26 @@ function page({
     </div>
     <h1>${heading}</h1>
     <div class="tag">${tag}</div>
-    <div class="hint">You can close this tab and return to Discord.</div>
+    <div class="hint">${hint}</div>
   </div>
 </body>
 </html>
 `;
 }
 
-export function successPage(user: AvatarUser): string {
+// Shown after signing in with Discord. `lolName` is the Riot ID they've
+// already linked with !link, if any; otherwise the page says how to link.
+export function successPage(user: AvatarUser, lolName?: string | null): string {
   const displayName = user.global_name ?? user.username;
   return page({
     avatarHtml: `<img class="avatar" src="${escapeHtml(avatarUrl(user))}" alt="">`,
     badgeColor: "#23a559",
     badgePath: "M20 6L9 17l-5-5",
-    heading: "Account linked",
+    heading: "Signed in",
     tag: `${escapeHtml(displayName)} (@${escapeHtml(user.username)})`,
+    hint: lolName
+      ? `League account: ${escapeHtml(lolName)}. You can close this tab and return to Discord.`
+      : "Now link your League account: type <code>!link your game name</code> in Discord (EUW only, no #tag needed).",
   });
 }
 

@@ -3,7 +3,8 @@
 import type { Command } from "../types.ts";
 import history from "./history.ts";
 import leaderboard from "./leaderboard.ts";
+import link from "./link.ts";
 import ping from "./ping.ts";
 import setup from "./setup.ts";
 
-export const commands: Command[] = [ping, history, leaderboard, setup];
+export const commands: Command[] = [ping, link, history, leaderboard, setup];

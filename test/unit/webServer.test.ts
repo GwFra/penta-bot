@@ -6,24 +6,28 @@ const TOKEN_URL = "https://discord.com/api/oauth2/token";
 
 const HEALTHY: HealthStatus = { discord: "ready", redis: "ok" };
 
-// The app with a linkAccount that always finds a League connection, and a
-// fetch stub answering Discord's token, user and connections endpoints.
-function testApp(health: HealthStatus = HEALTHY) {
+// The app with a registerUser that saves the user (with `lolName` as the
+// League account they've already linked, if any), and a fetch stub
+// answering Discord's token and user endpoints - anything else, such as
+// the connections endpoint, fails the test.
+function testApp(
+  health: HealthStatus = HEALTHY,
+  lolName: string | null = "alice#EUW",
+) {
   const fetchMock = stubFetch(async (input) => {
     const url = String(input);
     if (url === TOKEN_URL)
       return jsonResponse({ access_token: "token", token_type: "Bearer" });
     if (url.endsWith("/users/@me"))
       return jsonResponse({ id: "1", username: "alice", discriminator: "0" });
-    if (url.endsWith("/users/@me/connections")) return jsonResponse([]);
     throw new Error(`Unexpected fetch in test: ${url}`);
   });
-  const linkAccount = vi.fn(async () => ({
+  const registerUser = vi.fn(async () => ({
     id: 1,
     discordId: "1",
     discordName: "alice",
-    lolName: "alice#EUW",
-    puuid: "puuid-alice",
+    lolName,
+    puuid: lolName ? "puuid-alice" : null,
     createdAt: null,
   }));
   const app = createApp({
@@ -34,12 +38,12 @@ function testApp(health: HealthStatus = HEALTHY) {
     },
     sessionSecret: "test-secret",
     health: async () => health,
-    linkAccount,
+    registerUser,
     logger: silentLogger(),
   });
   const tokenRequests = () =>
     fetchMock.mock.calls.filter(([u]) => String(u) === TOKEN_URL);
-  return { app, linkAccount, tokenRequests };
+  return { app, registerUser, tokenRequests };
 }
 
 // Starts the flow; returns the state sent to Discord and the cookie set.
@@ -119,7 +123,7 @@ describe("Discord OAuth state", () => {
   });
 
   it("exchanges the code and clears the cookie when the state matches", async () => {
-    const { app, linkAccount, tokenRequests } = testApp();
+    const { app, registerUser, tokenRequests } = testApp();
     const { state, cookie } = await startFlow(app);
 
     const res = await request(app)
@@ -127,13 +131,100 @@ describe("Discord OAuth state", () => {
       .set("Cookie", cookie);
 
     expect(res.status).toBe(200);
-    expect(res.text).toContain("Account linked");
+    expect(res.text).toContain("Signed in");
+    expect(res.text).toContain("League account: alice#EUW");
     expect(tokenRequests()).toHaveLength(1);
     expect(String(tokenRequests()[0][1]?.body)).toContain("code=abc");
-    expect(linkAccount).toHaveBeenCalledOnce();
+    expect(registerUser).toHaveBeenCalledOnce();
     expect((res.headers["set-cookie"] as unknown as string[])[0]).toMatch(
       /^oauth_state=;.*Expires=Thu, 01 Jan 1970/,
     );
+  });
+});
+
+describe("Discord sign-in", () => {
+  it("asks Discord for the identify scope only", async () => {
+    const { res } = await startFlow(testApp().app);
+    expect(new URL(res.headers.location).searchParams.get("scope")).toBe(
+      "identify",
+    );
+  });
+
+  it("tells a member with no League account to run !link", async () => {
+    const { app } = testApp(HEALTHY, null);
+    const { state, cookie } = await startFlow(app);
+
+    const res = await request(app)
+      .get(`/auth/discord/callback?code=abc&state=${state}`)
+      .set("Cookie", cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.text).toContain("Signed in");
+    expect(res.text).toContain("<code>!link your game name</code>");
+  });
+});
+
+describe("Discord OAuth state - rejection reasons in the log", () => {
+  // The app with a spy on logger.warn.
+  function appWithWarn() {
+    const logger = silentLogger();
+    const warn = vi.spyOn(logger, "warn");
+    const app = createApp({
+      oauth: {
+        clientId: "id",
+        clientSecret: "secret",
+        redirectUri: "http://localhost:3000/auth/discord/callback",
+      },
+      sessionSecret: "test-secret",
+      health: async () => HEALTHY,
+      registerUser: vi.fn(),
+      logger,
+    });
+    const reason = () =>
+      ((warn.mock.calls[0] as unknown[])[1] as { reason: string }).reason;
+    return { app, reason };
+  }
+
+  it.each([
+    [
+      "no state",
+      "/auth/discord/callback?code=abc",
+      undefined,
+      /no state from Discord/,
+    ],
+    [
+      "no cookie",
+      "/auth/discord/callback?code=abc&state=x",
+      undefined,
+      /no state cookie/,
+    ],
+    [
+      "unsigned cookie",
+      "/auth/discord/callback?code=abc&state=x",
+      "oauth_state=x",
+      /isn't signed/,
+    ],
+    [
+      "bad signature",
+      "/auth/discord/callback?code=abc&state=x",
+      "oauth_state=s%3Ax.bad",
+      /bad signature/,
+    ],
+  ])("logs %s", async (_name, url, cookie, expected) => {
+    const { app, reason } = appWithWarn();
+    const req = request(app).get(url);
+    if (cookie) req.set("Cookie", cookie);
+    expect((await req).status).toBe(400);
+    expect(reason()).toMatch(expected);
+  });
+
+  it("logs a state that doesn't match the cookie", async () => {
+    const { app, reason } = appWithWarn();
+    const { cookie } = await startFlow(app);
+    await request(app)
+      .get("/auth/discord/callback?code=abc&state=wrong")
+      .set("Cookie", cookie);
+    expect(reason()).toMatch(/doesn't match/);
   });
 });
 

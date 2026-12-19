@@ -4,10 +4,7 @@ import cookieParser from "cookie-parser";
 import { PermissionFlagsBits } from "discord.js";
 import express from "express";
 import { successPage, errorPage } from "./pages.ts";
-import type {
-  DiscordConnection,
-  DiscordIdentity,
-} from "../features/accounts/accountLink.ts";
+import type { DiscordIdentity } from "../features/accounts/accountLink.ts";
 import type { User } from "../infra/db/schema.ts";
 import type { Logger } from "../lib/logger.ts";
 
@@ -25,12 +22,9 @@ export interface WebServerOptions {
   // Reports on the bot's connections for GET /healthz; built in index.ts so
   // web/ doesn't need the Discord or Redis clients. Shouldn't throw.
   health: () => Promise<HealthStatus>;
-  // Links the Discord user's League connection to a tracked user; resolves
-  // null when they have no League account connected.
-  linkAccount: (
-    user: DiscordIdentity,
-    connections: DiscordConnection[],
-  ) => Promise<User | null>;
+  // Saves the Discord user who signed in. Their League account is linked
+  // separately, with !link in Discord.
+  registerUser: (user: DiscordIdentity) => Promise<User>;
   logger: Logger;
 }
 
@@ -80,7 +74,7 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 
 function createAuthRouter({
   oauth: { clientId, clientSecret, redirectUri },
-  linkAccount,
+  registerUser,
   logger,
 }: Omit<WebServerOptions, "port" | "sessionSecret" | "health">) {
   const router = express.Router();
@@ -95,7 +89,9 @@ function createAuthRouter({
   // Step 1: send the user here to start the OAuth2 flow. The random state
   // goes to Discord and into a cookie; the callback only accepts a code
   // that comes back with the same state, so nobody can make someone else's
-  // browser finish a flow they started (login CSRF).
+  // browser finish a flow they started (login CSRF). Only `identify`:
+  // Discord no longer returns League connections (see accountLink.ts), so
+  // there's no point asking for `connections`.
   router.get("/auth/discord", (req, res) => {
     const state = randomBytes(16).toString("hex");
     res.cookie(STATE_COOKIE, state, {
@@ -107,7 +103,7 @@ function createAuthRouter({
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: "code",
-      scope: "identify connections",
+      scope: "identify",
       state,
     });
     res.redirect(`https://discord.com/api/oauth2/authorize?${params}`);
@@ -122,7 +118,23 @@ function createAuthRouter({
       typeof expectedState !== "string" ||
       req.query.state !== expectedState
     ) {
-      logger.warn("Discord OAuth callback with a missing or wrong state");
+      // Which check failed, to tell a flow that didn't start at
+      // /auth/discord (no state) from a lost cookie (different host, or
+      // expired) or a bad signature (SESSION_SECRET changed mid-flow).
+      const reason = !req.query.state
+        ? "no state from Discord - the flow didn't start at /auth/discord"
+        : expectedState === false
+          ? "state cookie has a bad signature - SESSION_SECRET changed mid-flow?"
+          : req.cookies[STATE_COOKIE] !== undefined
+            ? "state cookie isn't signed"
+            : typeof expectedState !== "string"
+              ? "no state cookie - expired, or the flow started on another host"
+              : "state doesn't match the cookie";
+      logger.warn("Discord OAuth callback rejected: {reason}", {
+        reason,
+        host: req.hostname,
+        redirectUri,
+      });
       return void res
         .status(400)
         .send(errorPage("This link has expired. Please start again."));
@@ -155,45 +167,27 @@ function createAuthRouter({
       const { access_token, token_type } =
         (await tokenRes.json()) as DiscordTokenResponse;
 
-      // Use the access token to fetch the user's identity - not too sure what we want from this
+      // Use the access token to fetch the user's identity
       const userRes = await fetch("https://discord.com/api/users/@me", {
         headers: {
           Authorization: `${token_type} ${access_token}`,
         },
       });
+      if (!userRes.ok) {
+        throw new Error(`Fetching the Discord user failed: ${userRes.status}`);
+      }
       const user = (await userRes.json()) as DiscordUser;
 
-      // The connections scope lets us read the user's linked accounts - this
-      // is the only context where Discord exposes them (bot tokens can't).
-      const connectionsRes = await fetch(
-        "https://discord.com/api/users/@me/connections",
-        {
-          headers: {
-            Authorization: `${token_type} ${access_token}`,
-          },
-        },
-      );
-      const connections = (await connectionsRes.json()) as DiscordConnection[];
-
-      const linkedUser = await linkAccount(user, connections);
+      const savedUser = await registerUser(user);
       // Only the user's id and name are logged - never the OAuth tokens.
-      const log = logger.child({ discordId: user.id, username: user.username });
-      if (!linkedUser) {
-        log.info("{username} has no League of Legends connection to link");
-        return void res.send(
-          errorPage(
-            "No League of Legends connection found on your Discord account. Add one under Settings → Connections and try again.",
-          ),
-        );
-      }
-
-      log.info("Linked {username} to League account {lolName}", {
-        lolName: linkedUser.lolName,
-        puuid: linkedUser.puuid,
+      logger.info("{username} signed in with Discord", {
+        discordId: user.id,
+        username: user.username,
+        linked: Boolean(savedUser.puuid),
       });
-      res.send(successPage(user));
+      res.send(successPage(user, savedUser.lolName));
     } catch (err) {
-      logger.error("Discord account-link callback failed", { err });
+      logger.error("Discord sign-in callback failed", { err });
       res.status(500).send(errorPage("Authentication failed"));
     }
   });

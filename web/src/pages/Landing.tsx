@@ -73,7 +73,7 @@ const STEPS: Step[] = [
   {
     icon: Link2,
     title: "Link your League account",
-    body: "Add League of Legends under Discord Settings → Connections, then sign in with Discord here. Penta Bot only reads your League connection.",
+    body: "Type !link followed by your game name (the part of your Riot ID before the #) in any channel Penta Bot can see. EUW accounts only.",
   },
   {
     icon: Gamepad2,

@@ -22,8 +22,9 @@ const SECTIONS: LegalSection[] = [
       <>
         <h3>When you link your League account</h3>
         <p>
-          You sign in with Discord and grant the <code>identify</code> and{" "}
-          <code>connections</code> scopes. We then:
+          You type <code>!link &lt;your game name&gt;</code> in Discord, and you
+          may also sign in with Discord on the website (the{" "}
+          <code>identify</code> scope only). We then:
         </p>
         <ul>
           <li>
@@ -31,18 +32,15 @@ const SECTIONS: LegalSection[] = [
             <strong>Discord username</strong>;
           </li>
           <li>
-            read your list of Discord connections <strong>once</strong>, to find
-            your League of Legends connection, and store only its{" "}
-            <strong>Riot ID</strong> (name and tag);
-          </li>
-          <li>
-            send that Riot ID to the Riot Games API to look up your{" "}
-            <strong>PUUID</strong> (Riot's account identifier), and store it.
+            send the game name you typed, with the EUW tag, to the Riot Games
+            API to look up your <strong>PUUID</strong> (Riot's account
+            identifier), and store the PUUID and your <strong>Riot ID</strong>{" "}
+            (name and tag).
           </li>
         </ul>
         <p>
-          We don't store your Discord access token, your email address or any of
-          your other connections.
+          We don't read your Discord connections, and we don't store your
+          Discord access token or your email address.
         </p>
 
         <h3>Game data, for linked members</h3>
@@ -102,7 +100,7 @@ const SECTIONS: LegalSection[] = [
         </li>
         <li>Discord access tokens, passwords or email addresses</li>
         <li>Payment details</li>
-        <li>Any Discord connection other than League of Legends</li>
+        <li>Your Discord connections</li>
       </ul>
     ),
   },

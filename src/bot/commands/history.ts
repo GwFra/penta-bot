@@ -6,7 +6,7 @@ const MATCH_COUNT = 10;
 const history: Command = {
   name: "history",
   async execute(message, _args, { riot, users, logger }) {
-    // Account linking (features/accounts/accountLink.ts) already resolved and stored
+    // !link (features/accounts/accountLink.ts) already resolved and stored
     // the puuid for this Discord ID, so we can pull it straight from the DB
     // instead of hitting Riot's account API again here.
     const mentionedUser = message.mentions.users.first();
@@ -18,7 +18,7 @@ const history: Command = {
       return void message.reply(
         mentionedUser
           ? `${mentionedUser.username} hasn't linked their League account yet.`
-          : "You haven't linked your League account yet - link it via Discord connections first.",
+          : "You haven't linked your League account yet - type `!link <your game name>` first.",
       );
     }
 

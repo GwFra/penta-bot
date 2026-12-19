@@ -12,7 +12,7 @@ import { createLogger } from "./lib/logger.ts";
 import { createShutdown } from "./lib/shutdown.ts";
 import { createRiotClient } from "./riot/client.ts";
 import { createUserRepo } from "./features/accounts/userRepo.ts";
-import { linkLeagueAccount } from "./features/accounts/accountLink.ts";
+import { registerDiscordUser } from "./features/accounts/accountLink.ts";
 import { createStatsRepo } from "./features/pentas/statsRepo.ts";
 import { createGuildSettingsRepo } from "./features/guilds/guildSettingsRepo.ts";
 import { createPartyStore } from "./features/games/partyStore.ts";
@@ -62,7 +62,7 @@ const server = startWebServer({
   sessionSecret: config.sessionSecret,
   health,
   logger,
-  linkAccount: (user, connections) => linkLeagueAccount(user, connections, ctx),
+  registerUser: (user) => registerDiscordUser(user, ctx),
 });
 client.login(config.discordToken);
 

@@ -37,6 +37,23 @@ export function createUserRepo(db: Db) {
       return user;
     },
 
+    // Saves a Discord user who signed in on the website, without touching
+    // a League account they may already have linked with !link.
+    async saveDiscordUser({
+      discordId,
+      discordName,
+    }: Pick<UpsertUserInput, "discordId" | "discordName">): Promise<User> {
+      const [user] = await db
+        .insert(users)
+        .values({ discordId, discordName })
+        .onConflictDoUpdate({
+          target: users.discordId,
+          set: { discordName },
+        })
+        .returning();
+      return user;
+    },
+
     async getUserByDiscordId(discordId: string): Promise<User | null> {
       const [user] = await db
         .select()
