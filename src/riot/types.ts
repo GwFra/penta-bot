@@ -33,6 +33,9 @@ export interface RiotParticipant {
   participantId: number;
   teamId: number;
   summonerName: string;
+  championId: number;
+  championName: string;
+  win: boolean;
   kills: number;
   deaths: number;
   assists: number;
@@ -40,8 +43,12 @@ export interface RiotParticipant {
   summoner1Casts: number;
   summoner2Id: number;
   summoner2Casts: number;
+  doubleKills: number;
+  tripleKills: number;
+  quadraKills: number;
   pentaKills: number;
   largestMultiKill: number;
+  largestKillingSpree: number;
   challenges: RiotChallenges;
   [key: string]: unknown;
 }
@@ -50,6 +57,12 @@ export interface RiotMatch {
   info: {
     // Same ids as the spectator API's gameQueueConfigId.
     queueId?: number;
+    // Epoch ms the game started (after loading).
+    gameStartTimestamp: number;
+    // Seconds, for matches on patch 11.20 and later (all we ever see).
+    gameDuration: number;
+    // e.g. "15.24.734.7485" - the patch is the first two parts.
+    gameVersion: string;
     participants: RiotParticipant[];
     [key: string]: unknown;
   };

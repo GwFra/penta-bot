@@ -17,12 +17,17 @@ import {
 } from "../../riot/client.ts";
 import type { RiotMatch } from "../../riot/types.ts";
 import type { UserRepo } from "../accounts/userRepo.ts";
-import { analyseMatch, type MatchResultSummary } from "../pentas/analysis.ts";
+import {
+  analyseMatch,
+  summariseMatch,
+  type MatchResultSummary,
+  type MatchSummary,
+} from "../pentas/analysis.ts";
 import {
   formatBasicResults,
   formatMatchResults,
 } from "../pentas/resultsMessage.ts";
-import type { StatsRepo } from "../pentas/statsRepo.ts";
+import type { PlayerStats, StatsRepo } from "../pentas/statsRepo.ts";
 import type { CurrentGame } from "./partyStore.ts";
 
 // How often to ask match-v5 whether the match has been published, and for
@@ -137,10 +142,16 @@ export async function processMatch(
   });
 
   const usersByPuuid = await findUsers(
-    results.map((r) => r.discordId ?? ""),
+    results.map((r) => r.puuid),
     users,
   );
-  await saveResults(matchId, results, usersByPuuid, stats, log);
+  await saveResults(
+    summariseMatch(matchId, matchData),
+    results,
+    usersByPuuid,
+    stats,
+    log,
+  );
   await announce(
     guildId,
     formatMatchResults(
@@ -180,44 +191,44 @@ async function findUsers(
 }
 
 async function saveResults(
-  matchId: string,
+  match: MatchSummary,
   results: MatchResultSummary[],
   usersByPuuid: Map<string, User>,
   stats: MatchDeps["stats"],
   log: Logger,
 ): Promise<void> {
+  const players = results.flatMap(
+    ({ puuid, stolenPentas: _steals, ...playerStats }): PlayerStats[] => {
+      const user = usersByPuuid.get(puuid);
+      if (!user) {
+        log.warn("No user found for {puuid}, not saving their stats", {
+          puuid,
+        });
+        return [];
+      }
+      return [{ ...playerStats, userId: user.id }];
+    },
+  );
+  const stolenPentas = results.flatMap((r) =>
+    r.stolenPentas.flatMap((s) => {
+      const by = usersByPuuid.get(s.stolenBy);
+      const from = usersByPuuid.get(s.stolenFrom);
+      return by && from
+        ? [{ stolenBy: by.id, stolenFrom: from.id, timestamp: s.timestamp }]
+        : [];
+    }),
+  );
+  if (!players.length) {
+    log.warn("No tracked users left in match {matchId}, nothing to save");
+    return;
+  }
+
   try {
-    await Promise.all(
-      results.map((r) => {
-        const user = usersByPuuid.get(r.discordId ?? "");
-        if (!user) {
-          log.warn("No user found for {puuid}, not saving their stats", {
-            puuid: r.discordId,
-          });
-          return;
-        }
-        const stolenPentas = r.stolenPentas.flatMap((s) => {
-          const by = usersByPuuid.get(s.stolenBy);
-          const from = usersByPuuid.get(s.stolenFrom);
-          return by && from
-            ? [{ stolenBy: by.id, stolenFrom: from.id, timestamp: s.timestamp }]
-            : [];
-        });
-        log.debug("Saving stats for user {userId}", {
-          userId: user.id,
-          pentaKills: r.pentaKills,
-          stolenPentas: stolenPentas.length,
-        });
-        return stats.saveMatchStats({
-          userId: user.id,
-          matchId,
-          pentaKills: r.pentaKills,
-          snowballsHit: r.snowballsHit,
-          snowballsMissed: r.snowballsMissed,
-          stolenPentas,
-        });
-      }),
-    );
+    log.debug("Saving stats for {playerCount} players", {
+      playerCount: players.length,
+      stolenPentas: stolenPentas.length,
+    });
+    await stats.saveMatchStats({ match, players, stolenPentas });
     log.info("Saved stats for match {matchId}");
   } catch (err) {
     log.error("Failed to save stats for match {matchId}", { err });

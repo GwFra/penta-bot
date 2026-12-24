@@ -29,6 +29,27 @@
       "when": 1797629021309,
       "tag": "0003_guild_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798125780722,
+      "tag": "0004_matches",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798125781983,
+      "tag": "0005_backfill_matches",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798125788434,
+      "tag": "0006_match_id_fks",
+      "breakpoints": true
     }
   ]
 }

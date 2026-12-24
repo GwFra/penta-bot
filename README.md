@@ -40,9 +40,9 @@ src/
 │   │   ├── matchResults.ts     -> processMatch: wait for match-v5, analyse, save, post
 │   │   └── partyStore.ts       -> Redis: party hashes, current games, watched parties, match claims
 │   ├── pentas/
-│   │   ├── analysis.ts         -> pure: (match, timeline, tracked) -> penta/steal/snowball stats
+│   │   ├── analysis.ts         -> pure: (match, timeline, tracked) -> per-player stats, steals, snowballs
 │   │   ├── resultsMessage.ts   -> pure: analysis results -> the Discord results message
-│   │   └── statsRepo.ts        -> match_stats / stolen_pentas reads and writes
+│   │   └── statsRepo.ts        -> matches / match_stats / stolen_pentas reads and writes
 │   ├── accounts/
 │   │   ├── accountLink.ts      -> typed game name -> Riot PUUID -> users row; website sign-in
 │   │   └── userRepo.ts         -> users table reads and writes
@@ -54,7 +54,7 @@ src/
 ├── infra/
 │   ├── db/
 │   │   ├── index.ts            -> createDb() - Drizzle over Neon
-│   │   └── schema.ts           -> users, match_stats, stolen_pentas, guild_settings
+│   │   └── schema.ts           -> users, matches, match_stats, stolen_pentas, guild_settings
 │   └── redis.ts                -> createRedis()
 ├── web/                        -> Express server: website, /invite and the Discord OAuth2 account-link flow
 │   ├── server.ts
@@ -198,8 +198,10 @@ Mayhem counts too).
        saves nothing;
      - fetches the timeline and runs `analyseMatch` for the party members
        who were in the game;
-     - saves each player's stats and stolen pentas
-       (`statsRepo.saveMatchStats`);
+     - saves the match (queue, start time, duration, patch), each player's
+       stats and the stolen pentas in one batch
+       (`statsRepo.saveMatchStats`), so a match is never half-saved;
+       reprocessing a match overwrites its rows;
      - posts a summary (`formatMatchResults`) in the server's results
        channel (`bot/announce.ts`): the one set with `!setup`, else the
        system channel. A channel the bot can't view or send in is logged and
@@ -217,9 +219,11 @@ Mayhem counts too).
 ### Penta analysis (`src/features/pentas/analysis.ts`)
 
 `analyseMatch(match, timeline, trackedPuuids)` returns, for each tracked
-player in the match:
+player in the match (keyed by `puuid`):
 
-- `pentaKills`, `largestMultiKill` and `poroExplosions` from match-v5.
+- champion, team, `win`, K/D/A, double/triple/quadra/penta kill counts,
+  `largestMultiKill`, `largestKillingSpree` and `poroExplosions`, passed
+  through from match-v5.
 - `snowballsHit`, and `snowballsMissed` = snowball casts (summoner spell 32,
   either slot) minus hits, floored at 0.
 - `stolenPentas`, only checked when `largestMultiKill >= 4`: the timeline is
@@ -228,6 +232,14 @@ player in the match:
   streak ends (`PENTA_KILL_WINDOW_MS`) is recorded as a steal. Steals by
   untracked players are dropped, because `stolen_pentas` rows reference
   `users.id`.
+
+`summariseMatch(matchId, match)` gives the match-level row: queue, start
+time, duration in seconds and patch (`"15.24"` from `gameVersion`).
+
+Migration `0005_backfill_matches` gave every match saved before the
+`matches` table existed a placeholder row with only `match_id`, and
+`processed_at` null, so the `match_id` foreign keys on `match_stats` and
+`stolen_pentas` could be added. Saving the match again fills it in.
 
 ### Commands
 

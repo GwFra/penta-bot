@@ -46,13 +46,12 @@ export function formatMatchResults(
   );
 
   const players = results.map((r) => {
-    const puuid = r.discordId ?? "";
     const pentas =
       r.pentaKills > 0
         ? `🏆 ${r.pentaKills} penta${r.pentaKills === 1 ? "" : "s"} · `
         : "";
     return (
-      `${name(puuid)}: ${pentas}best streak: ` +
+      `${name(r.puuid)}: ${pentas}best streak: ` +
       `${multikillName(r.largestMultiKill)} · snowballs ` +
       `${r.snowballsHit} hit / ${r.snowballsMissed} missed`
     );

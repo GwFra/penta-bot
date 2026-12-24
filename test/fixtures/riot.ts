@@ -23,6 +23,9 @@ export const PUUID = {
 
 const FRAME_MS = 60_000;
 
+// When every synthetic match starts: 2026-10-02T18:05:00Z.
+const GAME_START = Date.UTC(2026, 9, 2, 18, 5);
+
 export type ParticipantOverrides = Omit<
   Partial<RiotParticipant>,
   "challenges"
@@ -30,15 +33,21 @@ export type ParticipantOverrides = Omit<
 
 export const seconds = (s: number): number => s * 1000;
 
+// Champion defaults differ per participant, so a mix-up between players
+// shows in the results.
 export function makeParticipant(
   participantId: number,
   overrides: ParticipantOverrides = {},
 ): RiotParticipant {
+  const teamId = participantId <= 5 ? 100 : 200;
   return {
     puuid: `puuid-p${participantId}`,
     participantId,
-    teamId: participantId <= 5 ? 100 : 200,
+    teamId,
     summonerName: `Player${participantId}`,
+    championId: participantId,
+    championName: `Champion${participantId}`,
+    win: teamId === 100,
     kills: 0,
     deaths: 0,
     assists: 0,
@@ -46,8 +55,12 @@ export function makeParticipant(
     summoner1Casts: 0,
     summoner2Id: 14, // Ignite
     summoner2Casts: 0,
+    doubleKills: 0,
+    tripleKills: 0,
+    quadraKills: 0,
     pentaKills: 0,
     largestMultiKill: 0,
+    largestKillingSpree: 0,
     ...overrides,
     challenges: {
       poroExplosions: 0,
@@ -65,6 +78,9 @@ export function makeMatch(
     info: {
       gameMode: "ARAM",
       queueId: 450,
+      gameStartTimestamp: GAME_START,
+      gameDuration: 1080,
+      gameVersion: "15.24.734.7485",
       participants: Array.from({ length: 10 }, (_, i) =>
         makeParticipant(i + 1, overrides[i + 1]),
       ),

@@ -23,18 +23,58 @@ interface StolenPentaEvent {
 }
 
 export interface MatchResultSummary {
-  discordId?: string;
+  puuid: string;
+  championId: number;
+  championName: string;
+  teamId: number;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  doubleKills: number;
+  tripleKills: number;
+  quadraKills: number;
   pentaKills: number;
   largestMultiKill: number;
+  largestKillingSpree: number;
   poroExplosions: number;
   snowballsHit: number;
   snowballsMissed: number;
   stolenPentas: StolenPentaEvent[];
 }
 
+// The match-level facts saved alongside each player's stats (one matches
+// row per match).
+export interface MatchSummary {
+  matchId: string;
+  queueId: number | null;
+  gameStart: Date;
+  gameDurationS: number;
+  patch: string;
+}
+
+// "15.24.734.7485" -> "15.24".
+export const patchOf = (gameVersion: string): string =>
+  gameVersion.split(".").slice(0, 2).join(".");
+
+export function summariseMatch(
+  matchId: string,
+  matchData: RiotMatch,
+): MatchSummary {
+  const { queueId, gameStartTimestamp, gameDuration, gameVersion } =
+    matchData.info;
+  return {
+    matchId,
+    queueId: queueId ?? null,
+    gameStart: new Date(gameStartTimestamp),
+    gameDurationS: gameDuration,
+    patch: patchOf(gameVersion),
+  };
+}
+
 // Pure analysis of a finished match: given its match-v5 data and timeline
-// and the PUUIDs of the tracked users who were in it, computes
-// penta/snowball/stolen-penta stats for each of them. Fetching (and saving)
+// and the PUUIDs of the tracked users who were in it, computes each one's
+// stats: champion, result, K/D/A, multikills, snowballs and stolen pentas. Fetching (and saving)
 // is the caller's job - see features/games/tracking.ts.
 export function analyseMatch(
   matchData: RiotMatch,
@@ -54,7 +94,6 @@ export function analyseMatch(
       summoner1Casts,
       summoner2Id,
       summoner2Casts,
-      pentaKills,
       largestMultiKill,
       challenges: { poroExplosions, snowballsHit },
     } = playerData;
@@ -87,16 +126,26 @@ export function analyseMatch(
     //   stolenPentas,
     // });
 
-    const funny = {
-      discordId: playerData.puuid,
-      pentaKills,
+    return {
+      puuid: playerData.puuid,
+      championId: playerData.championId,
+      championName: playerData.championName,
+      teamId: playerData.teamId,
+      win: playerData.win,
+      kills: playerData.kills,
+      deaths: playerData.deaths,
+      assists: playerData.assists,
+      doubleKills: playerData.doubleKills,
+      tripleKills: playerData.tripleKills,
+      quadraKills: playerData.quadraKills,
+      pentaKills: playerData.pentaKills,
       largestMultiKill,
+      largestKillingSpree: playerData.largestKillingSpree,
       poroExplosions,
       snowballsHit,
       snowballsMissed,
       stolenPentas,
     };
-    return funny;
   });
 }
 

@@ -33,19 +33,37 @@ export interface Scenario {
   knownBug?: string;
 }
 
+// A tracked player's expected result. Champion, team, win, K/D/A,
+// multikill counts and killing spree are passed straight through from the player's match-v5 data, so they're read from `match`
+// (playerStats spells them out); pentas, snowballs and steals are given.
 const result = (
+  match: RiotMatch,
   puuid: string,
   overrides: Partial<MatchResultSummary> = {},
-): MatchResultSummary => ({
-  discordId: puuid,
-  pentaKills: 0,
-  largestMultiKill: 0,
-  poroExplosions: 0,
-  snowballsHit: 0,
-  snowballsMissed: 0,
-  stolenPentas: [],
-  ...overrides,
-});
+): MatchResultSummary => {
+  const p = match.info.participants.find((p) => p.puuid === puuid)!;
+  return {
+    puuid,
+    championId: p.championId,
+    championName: p.championName,
+    teamId: p.teamId,
+    win: p.win,
+    kills: p.kills,
+    deaths: p.deaths,
+    assists: p.assists,
+    doubleKills: p.doubleKills,
+    tripleKills: p.tripleKills,
+    quadraKills: p.quadraKills,
+    pentaKills: 0,
+    largestMultiKill: 0,
+    largestKillingSpree: p.largestKillingSpree,
+    poroExplosions: 0,
+    snowballsHit: 0,
+    snowballsMissed: 0,
+    stolenPentas: [],
+    ...overrides,
+  };
+};
 
 // Alice's quad-kill streaks used by several scenarios: 4 kills, 3s apart.
 const QUAD_START = seconds(300);
@@ -89,13 +107,13 @@ export const quietGame: Scenario = {
     turret(1, seconds(400)),
   ]),
   expected: [
-    result(PUUID.alice, {
+    result(quietGameMatch, PUUID.alice, {
       largestMultiKill: 2,
       poroExplosions: 2,
       snowballsHit: 7,
       snowballsMissed: 5,
     }),
-    result(PUUID.bob, { largestMultiKill: 1, snowballsHit: 5 }),
+    result(quietGameMatch, PUUID.bob, { largestMultiKill: 1, snowballsHit: 5 }),
   ],
 };
 
@@ -125,8 +143,8 @@ export const snowballEdgeCases: Scenario = {
   match: snowballEdgeCasesMatch,
   timeline: makeTimeline(snowballEdgeCasesMatch, []),
   expected: [
-    result(PUUID.alice, { snowballsHit: 1 }),
-    result(PUUID.bob, { snowballsHit: 4 }),
+    result(snowballEdgeCasesMatch, PUUID.alice, { snowballsHit: 1 }),
+    result(snowballEdgeCasesMatch, PUUID.bob, { snowballsHit: 4 }),
   ],
 };
 
@@ -153,8 +171,8 @@ export const quadNoSteal: Scenario = {
     kill(2, seconds(136) + seconds(30) + 1, 10),
   ]),
   expected: [
-    result(PUUID.alice, { largestMultiKill: 4 }),
-    result(PUUID.bob, { largestMultiKill: 1 }),
+    result(quadNoStealMatch, PUUID.alice, { largestMultiKill: 4 }),
+    result(quadNoStealMatch, PUUID.bob, { largestMultiKill: 1 }),
   ],
 };
 
@@ -183,7 +201,7 @@ export const stolenPenta: Scenario = {
     kill(2, QUAD_END + seconds(30), 10),
   ]),
   expected: [
-    result(PUUID.alice, {
+    result(stolenPentaMatch, PUUID.alice, {
       largestMultiKill: 4,
       poroExplosions: 1,
       snowballsHit: 3,
@@ -196,7 +214,7 @@ export const stolenPenta: Scenario = {
         },
       ],
     }),
-    result(PUUID.bob, { largestMultiKill: 1 }),
+    result(stolenPentaMatch, PUUID.bob, { largestMultiKill: 1 }),
   ],
 };
 
@@ -218,7 +236,10 @@ export const stolenByUntracked: Scenario = {
     ...killStreak(1, QUAD_START, 4),
     kill(3, QUAD_END + seconds(5), 10),
   ]),
-  expected: [result(PUUID.alice, { largestMultiKill: 4 }), result(PUUID.bob)],
+  expected: [
+    result(stolenByUntrackedMatch, PUUID.alice, { largestMultiKill: 4 }),
+    result(stolenByUntrackedMatch, PUUID.bob),
+  ],
 };
 
 const twoQuadsBothStolenMatch = makeMatch({
@@ -243,7 +264,7 @@ export const twoQuadsBothStolen: Scenario = {
     kill(2, seconds(420), 10),
   ]),
   expected: [
-    result(PUUID.alice, {
+    result(twoQuadsBothStolenMatch, PUUID.alice, {
       largestMultiKill: 4,
       stolenPentas: [
         {
@@ -258,7 +279,7 @@ export const twoQuadsBothStolen: Scenario = {
         },
       ],
     }),
-    result(PUUID.bob, { largestMultiKill: 1 }),
+    result(twoQuadsBothStolenMatch, PUUID.bob, { largestMultiKill: 1 }),
   ],
 };
 
@@ -287,13 +308,13 @@ export const realPenta: Scenario = {
   match: realPentaMatch,
   timeline: makeTimeline(realPentaMatch, killStreak(1, seconds(500), 5)),
   expected: [
-    result(PUUID.alice, {
+    result(realPentaMatch, PUUID.alice, {
       pentaKills: 1,
       largestMultiKill: 5,
       poroExplosions: 3,
       snowballsHit: 4,
     }),
-    result(PUUID.bob),
+    result(realPentaMatch, PUUID.bob),
   ],
 };
 
@@ -315,8 +336,8 @@ export const enemyTrackedKill: Scenario = {
     kill(7, QUAD_END + seconds(6), 2),
   ]),
   expected: [
-    result(PUUID.alice, { largestMultiKill: 4 }),
-    result(PUUID.dave, { largestMultiKill: 1 }),
+    result(enemyTrackedKillMatch, PUUID.alice, { largestMultiKill: 4 }),
+    result(enemyTrackedKillMatch, PUUID.dave, { largestMultiKill: 1 }),
   ],
 };
 
@@ -340,7 +361,7 @@ export const doubleSteal: Scenario = {
     kill(3, QUAD_END + seconds(17), 6),
   ]),
   expected: [
-    result(PUUID.alice, {
+    result(doubleStealMatch, PUUID.alice, {
       largestMultiKill: 4,
       stolenPentas: [
         {
@@ -350,8 +371,8 @@ export const doubleSteal: Scenario = {
         },
       ],
     }),
-    result(PUUID.bob, { largestMultiKill: 1 }),
-    result(PUUID.carol, { largestMultiKill: 1 }),
+    result(doubleStealMatch, PUUID.bob, { largestMultiKill: 1 }),
+    result(doubleStealMatch, PUUID.carol, { largestMultiKill: 1 }),
   ],
 };
 
@@ -368,7 +389,93 @@ export const trackedPlayerNotInMatch: Scenario = {
   trackedPuuids: [PUUID.alice, PUUID.ghost],
   match: trackedPlayerNotInMatchMatch,
   timeline: makeTimeline(trackedPlayerNotInMatchMatch, [kill(1, seconds(30))]),
-  expected: [result(PUUID.alice, { largestMultiKill: 1 })],
+  expected: [
+    result(trackedPlayerNotInMatchMatch, PUUID.alice, { largestMultiKill: 1 }),
+  ],
+};
+
+const playerStatsMatch = makeMatch({
+  1: {
+    puuid: PUUID.alice,
+    championId: 157,
+    championName: "Yasuo",
+    win: false,
+    kills: 12,
+    deaths: 9,
+    assists: 21,
+    doubleKills: 3,
+    tripleKills: 1,
+    largestMultiKill: 3,
+    largestKillingSpree: 6,
+  },
+  7: {
+    puuid: PUUID.dave,
+    championId: 25,
+    championName: "Morgana",
+    win: true,
+    kills: 4,
+    deaths: 5,
+    assists: 30,
+    largestMultiKill: 1,
+    largestKillingSpree: 2,
+  },
+});
+
+export const playerStats: Scenario = {
+  name: "per-player match stats",
+  description:
+    "Alice (team 100) loses on Yasuo, Dave (team 200) wins on Morgana. " +
+    "Every passed-through field is spelled out, to pin down which Riot " +
+    "field each one comes from.",
+  matchId: "EUW1_7000000011",
+  trackedPuuids: [PUUID.alice, PUUID.dave],
+  match: playerStatsMatch,
+  timeline: makeTimeline(playerStatsMatch, [
+    ...killStreak(1, seconds(200), 3),
+    kill(7, seconds(400), 2),
+  ]),
+  expected: [
+    {
+      puuid: PUUID.alice,
+      championId: 157,
+      championName: "Yasuo",
+      teamId: 100,
+      win: false,
+      kills: 12,
+      deaths: 9,
+      assists: 21,
+      doubleKills: 3,
+      tripleKills: 1,
+      quadraKills: 0,
+      pentaKills: 0,
+      largestMultiKill: 3,
+      largestKillingSpree: 6,
+      poroExplosions: 0,
+      snowballsHit: 0,
+      snowballsMissed: 0,
+      stolenPentas: [],
+    },
+    {
+      puuid: PUUID.dave,
+      championId: 25,
+      championName: "Morgana",
+      teamId: 200,
+      win: true,
+      kills: 4,
+      deaths: 5,
+      assists: 30,
+      doubleKills: 0,
+      tripleKills: 0,
+      quadraKills: 0,
+      pentaKills: 0,
+      largestMultiKill: 1,
+      largestKillingSpree: 2,
+      poroExplosions: 0,
+      snowballsHit: 0,
+      snowballsMissed: 0,
+      stolenPentas: [],
+    },
+  ],
 };
 
 export const scenarios: Scenario[] = [
@@ -382,4 +489,5 @@ export const scenarios: Scenario[] = [
   enemyTrackedKill,
   doubleSteal,
   trackedPlayerNotInMatch,
+  playerStats,
 ];

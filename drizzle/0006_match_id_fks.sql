@@ -1,0 +1,2 @@
+ALTER TABLE "match_stats" ADD CONSTRAINT "match_stats_match_id_matches_match_id_fk" FOREIGN KEY ("match_id") REFERENCES "public"."matches"("match_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "stolen_pentas" ADD CONSTRAINT "stolen_pentas_match_id_matches_match_id_fk" FOREIGN KEY ("match_id") REFERENCES "public"."matches"("match_id") ON DELETE cascade ON UPDATE no action;

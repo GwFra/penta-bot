@@ -1,11 +1,15 @@
 import type { Db } from "../../infra/db/index.ts";
 import {
   users,
+  matches,
   matchStats,
   stolenPentas as stolenPentasDB,
   type User,
 } from "../../infra/db/schema.ts";
-import { eq, sum } from "drizzle-orm";
+import { eq, getTableColumns, sql, sum, type SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
+import type { PgColumn } from "drizzle-orm/pg-core";
+import type { MatchResultSummary, MatchSummary } from "./analysis.ts";
 
 interface StolenPenta {
   stolenBy: number;
@@ -13,12 +17,14 @@ interface StolenPenta {
   timestamp: number;
 }
 
-interface SaveMatchStatsInput {
+// One tracked player's analysed stats, keyed by their users.id.
+export type PlayerStats = Omit<MatchResultSummary, "puuid" | "stolenPentas"> & {
   userId: number;
-  matchId: string;
-  pentaKills: number;
-  snowballsHit: number;
-  snowballsMissed: number;
+};
+
+interface SaveMatchStatsInput {
+  match: MatchSummary;
+  players: PlayerStats[];
   stolenPentas: StolenPenta[];
 }
 
@@ -34,50 +40,86 @@ interface StolenPentaRecord {
   stolenFromName: string;
 }
 
+// An upsert's DO UPDATE SET: each column takes the value it would have
+// been inserted with.
+const excluded = <T extends Record<string, PgColumn>>(
+  columns: T,
+): Record<keyof T, SQL> =>
+  Object.fromEntries(
+    Object.entries(columns).map(([key, col]) => [
+      key,
+      sql`excluded.${sql.identifier(col.name)}`,
+    ]),
+  ) as Record<keyof T, SQL>;
+
+// The match_stats columns a reprocessed match overwrites: everything but
+// the row's identity and when it was first recorded.
+const {
+  id: _id,
+  userId: _userId,
+  matchId: _matchId,
+  recordedAt: _recordedAt,
+  ...playerStatColumns
+} = getTableColumns(matchStats);
+
 export function createStatsRepo(db: Db) {
   return {
     async saveMatchStats({
-      userId,
-      matchId,
-      pentaKills,
-      snowballsHit,
-      snowballsMissed,
+      match,
+      players,
       stolenPentas,
     }: SaveMatchStatsInput): Promise<void> {
-      // Both inserts ignore rows already saved (unique constraints on each
-      // table), so reprocessing a match is a no-op. The neon-http driver has
-      // no interactive transactions; db.batch runs them as one, so a match
-      // is never half-saved.
-      const saveStats = db
-        .insert(matchStats)
-        .values({
-          userId,
-          matchId,
-          pentaKills,
-          snowballsHit,
-          snowballsMissed,
-        })
-        .onConflictDoNothing();
+      const { matchId } = match;
+      // The matches row goes first (match_stats references it). Reprocessing
+      // a match - or refetching one backfilled by migration 0005 - updates
+      // the match and player rows in place; steals already saved are
+      // skipped. The neon-http driver has no interactive transactions;
+      // db.batch runs everything as one, so a match is never half-saved.
+      const queries: [BatchItem<"pg">, ...BatchItem<"pg">[]] = [
+        db
+          .insert(matches)
+          .values(match)
+          .onConflictDoUpdate({
+            target: matches.matchId,
+            set: {
+              queueId: match.queueId,
+              gameStart: match.gameStart,
+              gameDurationS: match.gameDurationS,
+              patch: match.patch,
+              processedAt: sql`now()`,
+            },
+          }),
+      ];
 
-      if (!stolenPentas.length) {
-        await saveStats;
-        return;
+      if (players.length) {
+        queries.push(
+          db
+            .insert(matchStats)
+            .values(players.map((p) => ({ ...p, matchId })))
+            .onConflictDoUpdate({
+              target: [matchStats.userId, matchStats.matchId],
+              set: excluded(playerStatColumns),
+            }),
+        );
       }
 
-      await db.batch([
-        saveStats,
-        db
-          .insert(stolenPentasDB)
-          .values(
-            stolenPentas.map(({ stolenBy, stolenFrom, timestamp }) => ({
-              matchId,
-              stolenBy,
-              stolenFrom,
-              gameTimestamp: timestamp,
-            })),
-          )
-          .onConflictDoNothing(),
-      ]);
+      if (stolenPentas.length) {
+        queries.push(
+          db
+            .insert(stolenPentasDB)
+            .values(
+              stolenPentas.map(({ stolenBy, stolenFrom, timestamp }) => ({
+                matchId,
+                stolenBy,
+                stolenFrom,
+                gameTimestamp: timestamp,
+              })),
+            )
+            .onConflictDoNothing(),
+        );
+      }
+
+      await db.batch(queries);
     },
 
     async getUserStats(discordId: string): Promise<UserStats | null> {
